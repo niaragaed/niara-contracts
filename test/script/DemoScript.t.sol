@@ -25,9 +25,6 @@ contract DemoScriptTest is Test {
     IERC20 internal usdt;
     IERC20 internal brl;
 
-    /// @dev The deployer's nonce once setUp has broadcast both deploy phases.
-    uint64 internal deployerNonceAfterSetUp;
-
     function setUp() public {
         vm.chainId(11155111);
         deployScript = new DeployNiara();
@@ -52,21 +49,9 @@ contract DemoScriptTest is Test {
         d = deployScript.deployAndPropose(cfg);
         vm.warp(block.timestamp + cfg.timelockDelay);
         deployScript.executeWiringOn(cfg, d);
-        deployerNonceAfterSetUp = vm.getNonce(roles.deployer);
 
         usdt = IERC20(address(d.mockUsdt));
         brl = IERC20(address(d.mockBrl));
-    }
-
-    /// @dev Some forge versions (1.3.5 among them) read a broadcaster's nonce as 0 when a
-    /// test starts, although setUp broadcast from it and its contracts are still deployed. A
-    /// second deployment from the same wallet then reuses nonce 0 and fails with
-    /// CreateCollision on the first mock token's address. Restoring the nonce setUp left
-    /// makes such a test independent of the forge version; it never lowers a nonce.
-    function _restoreDeployerNonce() internal {
-        if (vm.getNonce(roles.deployer) < deployerNonceAfterSetUp) {
-            vm.setNonce(roles.deployer, deployerNonceAfterSetUp);
-        }
     }
 
     // ── Flow 1: equity ─────────────────────────────────────────────────────────────────
@@ -341,7 +326,6 @@ contract DemoScriptTest is Test {
     /// @notice On a deployment whose phase 2 has not run, the demo stops with a message
     /// instead of failing somewhere in the middle.
     function test_RequireReady_RevertsBeforeDeployPhase2() public {
-        _restoreDeployerNonce();
         NiaraScriptBase.Deployment memory fresh = deployScript.deployAndPropose(cfg);
         vm.expectRevert(
             abi.encodeWithSelector(
