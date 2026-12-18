@@ -2,6 +2,7 @@
 pragma solidity ^0.8.24;
 
 import {Test, Vm} from "forge-std/Test.sol";
+import {VmSafe} from "forge-std/Vm.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {IAccessControl} from "@openzeppelin/contracts/access/IAccessControl.sol";
 import {DeployNiara} from "../../script/Deploy.s.sol";
@@ -40,9 +41,6 @@ contract RedeploySettlementScriptTest is Test {
     bytes32 internal operatorRole;
     bytes32 internal constant ADMIN_ROLE = 0x00;
 
-    /// @dev The deployer's nonce once setUp has broadcast both deploy phases.
-    uint64 internal deployerNonceAfterSetUp;
-
     function setUp() public {
         vm.chainId(BASE_SEPOLIA);
         deployScript = new DeployNiara();
@@ -67,7 +65,6 @@ contract RedeploySettlementScriptTest is Test {
         d = deployScript.deployAndPropose(deployCfg);
         vm.warp(block.timestamp + deployCfg.timelockDelay);
         deployScript.executeWiringOn(deployCfg, d);
-        deployerNonceAfterSetUp = vm.getNonce(roles.deployer);
 
         cfg = RedeploySettlement.Config({deployer: roles.deployer, operator: roles.operator});
         settlementRole = d.distributor.SETTLEMENT_ROLE();
@@ -77,22 +74,12 @@ contract RedeploySettlementScriptTest is Test {
 
     // ── Helpers ────────────────────────────────────────────────────────────────────────
 
-    /// @dev Some forge versions (1.3.5 among them) read a broadcaster's nonce as 0 when a
-    /// test starts, although setUp broadcast from it; a new deployment from the same wallet
-    /// would then collide with the first mock token. See DemoScriptTest.
-    function _restoreDeployerNonce() internal {
-        if (vm.getNonce(roles.deployer) < deployerNonceAfterSetUp) {
-            vm.setNonce(roles.deployer, deployerNonceAfterSetUp);
-        }
-    }
-
     function _live() internal view returns (RedeploySettlement.Migration memory) {
         return redeploy.resolveMigration(address(d.settlement), address(d.escrow), address(0), address(0));
     }
 
     function _phase1() internal returns (RedeploySettlement.Migration memory m) {
-        _restoreDeployerNonce();
-        m = redeploy.deployAndPropose(cfg, _live());
+        m =redeploy.deployAndPropose(cfg, _live());
     }
 
     function _bothPhases() internal returns (RedeploySettlement.Migration memory m) {
@@ -440,7 +427,6 @@ contract RedeploySettlementScriptTest is Test {
         d.settlement.executeSetFeeBps(30);
 
         RedeploySettlement.Migration memory m = _live();
-        _restoreDeployerNonce();
         vm.expectRevert(abi.encodeWithSelector(RedeploySettlement.UnexpectedFee.selector, uint16(30), uint16(50)));
         redeploy.deployAndPropose(cfg, m);
     }
@@ -454,9 +440,12 @@ contract RedeploySettlementScriptTest is Test {
         assertEq(needs[0].fixedGas, 0);
     }
 
+    /// @dev The budget is for the optimized build that is deployed. `forge coverage` drops the
+    /// optimizer (unless `--keep-optimizer`), so under coverage this would measure code that is
+    /// never deployed (7,379,026 gas with forge 1.11.0): the measurement runs only outside it.
     function test_Phase1_UsesLessGasThanItsBudget() public {
+        vm.skip(vm.isContext(VmSafe.ForgeContext.Coverage), "coverage builds without the optimizer");
         RedeploySettlement.Migration memory m = _live();
-        _restoreDeployerNonce();
         uint256 before = gasleft();
         redeploy.deployAndPropose(cfg, m);
         assertLt(before - gasleft(), redeploy.PHASE1_DEPLOYER_GAS());

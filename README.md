@@ -272,6 +272,55 @@ Prerequisites: [Foundry](https://book.getfoundry.sh/) installed (`forge`, `cast`
 No environment variables are needed for build/test. `.env.example` documents what is
 needed for a testnet deployment (see the section below).
 
+### Toolchain (pinned 2026-12-18)
+
+Builds, tests and simulations run on **forge 1.11.0**, commit
+`a85487150c92bfc121bd8e574288c60373253c0c` (released 2026-12-17), installed in WSL with:
+
+```bash
+foundryup --install v1.11.0
+forge --version   # forge Version: 1.11.0, Commit SHA: a85487150c92bfc121bd8e574288c60373253c0c
+```
+
+Name the version: GitHub's `stable` tag still points at a 2024 release. The Windows
+install, where the Foundry keystores live and broadcasts are run, is still forge 1.7.1
+(`4072e48705af9d93e3c0f6e29e93b5e9a40caed8`). The per-chain steps below give the flags that
+depend on the version.
+
+Use forge 1.3.6 or later. Forge 1.3.5 drops a broadcaster's nonce between `setUp` and
+the test (foundry-rs/foundry#11633, fixed in 1.3.6 by #11650), so
+`test_RequireReady_RevertsBeforeDeployPhase2` fails there with `CreateCollision`.
+
+**The bytecode does not depend on the forge version.** `foundry.toml` fixes the compiler
+and its settings: solc 0.8.24 (`0.8.24+commit.e11b9ed9`), optimizer on with 200 runs, no
+via-IR, solc's default EVM version for 0.8.24 (cancun) and an ipfs metadata hash.
+
+The check: a forced build (`forge build --force`) of `61d0623` with forge 1.3.5 and with
+forge 1.11.0. Both give byte-identical creation code for every contract below, and
+identical compiler settings in the metadata. Nothing that reaches the compiler (`src/`,
+`script/`, `lib/`, `remappings.txt`, `foundry.toml`) has changed since `61d0623`.
+
+Forge 1.7.1 on Windows gives the same NiaraSettlement and P2PEscrow hashes, both from a
+clean export and from a Windows checkout whose files have CRLF line endings:
+
+| Contract | Creation code | keccak256(creation code) |
+|---|---|---|
+| NiaraSettlement | 8,363 B | `0x5b8e9cfb81affd2755ffdf17d30ec120520b28695220cd0896577e87242f06f5` |
+| P2PEscrow | 13,080 B | `0x45eaa08c60c8c7b9fe61a4c968405417d158b942189bec5d0986971190e26183` |
+| ListingRegistry | 18,599 B | `0x03c5b66067a3a49c0e0542b3b89ced319d755a19ccf0e4ca7c71545758e35238` |
+| CashbackDistributor | 8,190 B | `0x8bd6c56f38a5b5e4ac0838574c077a92b838d81bd298d3dd2bd61c4343fa592f` |
+| AssetTokenFactory | 4,929 B | `0xa20ea50e41c192848a2953c9d1a201c8ab5d8d65c415f2b3e0873d834c1a9098` |
+| NativeAssetToken | 3,646 B | `0x75c26dc43f9ab0d1228109a7664b7b14b38f0d0e1dd9f4c7612b913e2e83999c` |
+| TestnetMockToken | 3,136 B | `0x544b5d76b0575b0333870de09e46ebbf32ff1c4d134f319bf32722d5c424217e` |
+| AssetToken | 8,502 B | `0xa80d14cfaf76c33b2c771c0e0b4d9eadb08bac091d02ba144e2151dfd9298bc6` |
+| BackingGateway | 7,175 B | `0x61842ee0b9f910fa14f1fe6b42de0e89fbe6ee5707c3e88d5bfbd1b614c80bf4` |
+
+To check one yourself:
+
+```bash
+cast keccak "$(forge inspect NiaraSettlement bytecode)"
+```
+
 ### Coverage
 
 ```bash
@@ -279,17 +328,24 @@ FOUNDRY_INVARIANT_RUNS=16 forge coverage --report lcov
 ```
 
 `FOUNDRY_INVARIANT_RUNS=16` runs the invariant suites with 16 runs instead of the 256 in
-`foundry.toml`, to keep the coverage run short. It writes `lcov.info` (git-ignored). Figures below are for `src/` only (the report also lists
-`script/`), summed from `lcov.info` on 2026-12-18 with 711 tests passing. That run used
-forge 1.3.5, which fails `test_RequireReady_RevertsBeforeDeployPhase2` with a
-`CreateCollision` (a forge-version issue, the same at `ffbfa68`; forge writes no report
-while a test fails). The test covers script code only, so it was left out with
-`--no-match-test`:
+`foundry.toml`, to keep the coverage run short. It writes `lcov.info` (git-ignored).
+Figures below are for `src/` only (the report also lists `script/`), summed from
+`lcov.info` on 2026-12-18. The run used forge 1.11.0 with no test excluded: 735 passed,
+none failed, 4 skipped. The skips are the Base Sepolia fork tests, which need
+`--fork-url`, and `test_Phase1_UsesLessGasThanItsBudget`. That test skips itself under
+coverage: coverage builds without the optimizer, and its gas budget is for the optimized
+build that is deployed.
+
+The previous figures, 604/604 lines and 142/142 branches, were measured with forge 1.3.5
+on the same `src/`; only one NatSpec line has changed since. Forge 1.11.0 counts more
+coverage items, including both arms of a ternary. That exposed one untested arm, the
+`: 0` in `P2PEscrow._requireReceived`: a token that leaves the receiver with less than
+before. `test_OpenDeal_RevertsWhenEscrowBalanceDecreases` now covers it:
 
 | Metric    | Hit / found | Coverage |
 |-----------|-------------|----------|
-| Lines     | 604 / 604   | 100.00%  |
-| Branches  | 142 / 142   | 100.00%  |
+| Lines     | 608 / 608   | 100.00%  |
+| Branches  | 164 / 164   | 100.00%  |
 | Functions | 101 / 101   | 100.00%  |
 
 Do not add `--ir-minimum`: it can misreport lines, so its numbers would not be comparable

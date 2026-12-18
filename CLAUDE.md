@@ -161,7 +161,10 @@ that is expected. Do not reintroduce a hardcoded default in the contract.
 
 ## Stack
 
-- Foundry (forge/cast/anvil), Solidity `^0.8.24`.
+- Foundry (forge/cast/anvil), Solidity `^0.8.24`. Tests and simulations run on forge 1.11.0
+  in WSL (1.3.6 or later is required; Windows, where the keystores are, has 1.7.1). The
+  compiler settings in `foundry.toml` fix the bytecode whatever the forge version: README,
+  "Toolchain".
 - OpenZeppelin Contracts v5.1.0 (`lib/openzeppelin-contracts`, installed from a release
   zip, not as a git submodule; do not run `forge update` on that lib without reviewing
   first, since there is no git history inside it).
@@ -247,9 +250,10 @@ applies to every Niara repository, including new ones: copy both files when crea
 1. Before coding, read the files involved; do not assume.
 2. `forge build` and `forge test -vv` at the end of each change; fix whatever shows up.
    Coverage: `FOUNDRY_INVARIANT_RUNS=16 forge coverage --report lcov` (writes the git-ignored
-   `lcov.info`). Current `src/` figures (2026-12-18): lines 604/604, branches 142/142,
-   functions 101/101. Do not let them drop. Do not use `--ir-minimum`: it can misreport
-   lines, so its numbers are not comparable. Details in README, "Coverage".
+   `lcov.info`). Current `src/` figures (2026-12-18, forge 1.11.0, no test excluded): lines
+   608/608, branches 164/164, functions 101/101. Do not let them drop. Do not use
+   `--ir-minimum`: it can misreport lines, so its numbers are not comparable. Details in
+   README, "Coverage".
 3. Local commit at the end of each task, message in English, following `feat:` /
    `fix:` / `refactor:` / `chore:` / `test:`.
 4. Never `--force`, never rewrite history, never push unless asked, never create a

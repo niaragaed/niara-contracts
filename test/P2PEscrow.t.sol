@@ -714,6 +714,29 @@ contract P2PEscrowTest is ListingFeeHelpers {
         assertEq(escrow.totalEscrowed(address(fot)), 0);
     }
 
+    /// @notice If a token leaves the escrow with a lower balance than before the deposit, the
+    /// received amount counts as zero and the deal is not opened.
+    function test_OpenDeal_RevertsWhenEscrowBalanceDecreases() public {
+        MockFeeOnTransferToken shrink = new MockFeeOnTransferToken(0);
+        _listCurrency(address(shrink));
+        shrink.mint(alice, 1_000_000e6);
+        // A stray unit the escrow already holds, so the drain can take its balance below what it
+        // was before the deposit.
+        shrink.mint(address(escrow), 1);
+        shrink.setDrainReceiver(true);
+        vm.prank(alice);
+        shrink.approve(address(escrow), type(uint256).max);
+
+        P2PEscrow.DealTerms memory terms = _terms(address(shrink), address(usdt), SELL);
+        terms.assetAmount = 1_000e6;
+        _expectOpenRevert(
+            terms, abi.encodeWithSelector(P2PEscrow.TransferAmountMismatch.selector, address(shrink), 1_000e6, 0)
+        );
+        assertEq(escrow.totalEscrowed(address(shrink)), 0);
+        assertEq(shrink.balanceOf(address(escrow)), 1);
+        assertEq(uint8(_status(escrow.dealKeyOf(alice, DEAL_ID))), uint8(P2PEscrow.DealStatus.None));
+    }
+
     // ── acceptDeal: every market and side ──────────────────────────────────────────────
 
     /// @notice Bond sold for USDT, proposer sells: the proposer receives the USDT, so the
