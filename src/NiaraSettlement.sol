@@ -60,7 +60,7 @@ contract NiaraSettlement is TimelockedAccessControl, ProtocolPausable, Reentranc
 
     /// @notice Replay guard: true once the match `matchId` (the off-chain match / fill UUID,
     /// `matches.id`) has settled. A match settles at most once, even within the delegated
-    /// allowances (Solana: the `["settled", order_id]` SettlementRecord). Never reset.
+    /// allowances (Solana: the `["settled", match_id]` SettlementRecord). Never reset.
     mapping(bytes16 matchId => bool) public settledMatches;
 
     // `listingRegistry` (inherited from ProtocolPausable, immutable) decides which assets and

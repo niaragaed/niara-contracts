@@ -736,6 +736,35 @@ its per-transaction gas cap is below what ListingRegistry and P2PEscrow need to 
 "Network quirks"), so it waits for a contract split before mainnet. None of this code
 has been audited, and the two mock tokens have no value.
 
+### Build provenance
+
+The commit each deployed contract was built from, checked on 2026-12-18. The evidence is
+the broadcast records (`broadcast/`, git-ignored, kept locally) and the git history. A
+record's `commit` field is the HEAD forge saw when it broadcast. Its transaction hashes are
+the ones in the tables below, and a transaction hash covers its calldata, so the creation
+code in a record is the code that was mined.
+
+| Chain | Phase 1 record | HEAD at broadcast | Contract sources |
+|---|---|---|---|
+| Base Sepolia | `broadcast/Deploy.s.sol/84532/run-1794790327424.json` | `8e707f8` | `src/` and `script/tokens/` as of `5db9f03` |
+| Robinhood Chain testnet | `broadcast/Deploy.s.sol/46630/run-1794796315955.json` | `4741693` | the same |
+| Tempo testnet | `broadcast/Deploy.s.sol/42431/run-1794829435399.json` | `771f923` | the same |
+
+- `5db9f03` is the last commit to touch `src/` before these deployments. `git diff` from
+  it to each recorded HEAD, and to `ffbfa68`, is empty for `src/`, `script/tokens/`, `lib/`
+  and `remappings.txt`. `foundry.toml` differs only in `fs_permissions`, which does not
+  reach the compiler.
+- In each record, the creation code of all six `CREATE` transactions (both mocks,
+  ListingRegistry, CashbackDistributor, NiaraSettlement, P2PEscrow) is byte-identical to a
+  build of `ffbfa68` (solc 0.8.24, 200 optimizer runs, no via-IR), CBOR metadata included,
+  followed only by the constructor arguments. The metadata hash covers the content of every
+  source file, so the code was compiled from exactly these sources, with no uncommitted edit.
+- The ListingRegistry's constructor creates the AssetTokenFactory, and the factory creates
+  the demo instruments, so their code is part of the ListingRegistry creation code checked
+  above. Phase 2 and the demos create no protocol contract.
+- The NiaraSettlement on these three chains predates the settlement deadline (`1f433db`):
+  its `settle` takes no deadline.
+
 ### Base Sepolia (84532)
 
 **Status:** phase 1 done (2026-11-16 00:51:59 to 00:52:07 UTC, blocks 59342255 to
@@ -1224,6 +1253,16 @@ made with the previous versions of `script/Deploy.s.sol` and `script/Demo.s.sol`
 were replaced by the v1 scripts above and `PresentationDemo.s.sol` was removed (all three
 are in the git history, last at commit `e8daf42`); the contracts they deployed predate
 the `ListingRegistry` and are not the v1 exchange.
+
+**Build provenance** (checked on 2026-12-18): the runtime code of the six contracts in the
+table below, read from Sepolia with `cast code`, is byte-identical to a build of `56645fa`,
+CBOR metadata included. The only bytes masked were AssetToken's two immutables, which hold
+deployment values. `src/`, `test/mocks/`, `lib/` and `remappings.txt` are the same from
+`61c45ae` through `31b1f8f`, so any commit in that range builds the same code. The HEAD
+checked out at broadcast is **not determined**: no broadcast record for chain 11155111
+exists, and the code fixes only the sources, not the commit. The **nPRES** AssetToken in
+the second demo's `settle` log below is **not determined** either: the README records no
+address for it, so there is no code to compare.
 
 ### Demo transactions (Sepolia)
 
