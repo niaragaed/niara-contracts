@@ -22,7 +22,8 @@ import {IListingRegistry} from "./interfaces/IListingRegistry.sol";
 /// and therefore all cashback, are always in USDT: the seller is the party receiving USDT,
 /// so the seller pays the fee, out of the USDT it receives. Every transfer is checked by balance delta,
 /// so a token that delivers less than requested (fee-on-transfer) can never break
-/// `paymentAmount == sellerProceeds + feeCharged`.
+/// `paymentAmount == sellerProceeds + feeCharged`. Every settlement carries a deadline
+/// checked against `block.timestamp`, so a match can never settle after it expired.
 /// @dev Never holds the parties' balances: it works entirely through `allowance`, moving only
 /// the exact amount of each execution. `settle` is restricted to SETTLEMENT_OPERATOR_ROLE:
 /// although moving funds depends only on allowance, letting any address trigger settlements
@@ -95,6 +96,8 @@ contract NiaraSettlement is TimelockedAccessControl, ProtocolPausable, Reentranc
     error TransferAmountMismatch(address token, uint256 expected, uint256 received);
     error MatchAlreadySettled(bytes16 matchId);
     error ZeroMatchId();
+    error ZeroDeadline();
+    error SettlementExpired(bytes16 matchId, uint64 deadline, uint256 blockTimestamp);
 
     /// @param admin_ Holder of DEFAULT_ADMIN_ROLE.
     /// @param cashbackDistributor_ CashbackDistributor that receives the fee.
@@ -135,6 +138,12 @@ contract NiaraSettlement is TimelockedAccessControl, ProtocolPausable, Reentranc
     /// @param paymentAmount Total amount of `paymentToken` the buyer pays; the fee is
     /// deducted from this amount before it reaches the seller, who must be left with more
     /// than zero (`ZeroSellerProceeds`).
+    /// @param deadline Last block timestamp (unix seconds, inclusive) at which this match may
+    /// settle: `settle` reverts `SettlementExpired` once `block.timestamp > deadline`, so a
+    /// transaction still pending when the match expires can never be mined into a settlement
+    /// later (spec section 2: a match never settles after its expiry). Zero is rejected
+    /// (`ZeroDeadline`): it is what an unset deadline looks like. Not part of `Settled`: it is
+    /// in the transaction's calldata.
     /// @return feeCharged Fee retained, in `paymentToken`:
     /// `ceil(paymentAmount * feeBps / 10_000)`.
     function settle(
@@ -144,10 +153,17 @@ contract NiaraSettlement is TimelockedAccessControl, ProtocolPausable, Reentranc
         address buyer,
         address seller,
         uint256 assetAmount,
-        uint256 paymentAmount
+        uint256 paymentAmount,
+        uint64 deadline
     ) external nonReentrant onlyRole(SETTLEMENT_OPERATOR_ROLE) whenProtocolNotPaused returns (uint256 feeCharged) {
         if (matchId == bytes16(0)) revert ZeroMatchId();
         if (settledMatches[matchId]) revert MatchAlreadySettled(matchId);
+        // The deadline comes after the replay guard, so a match that already settled still
+        // reports `MatchAlreadySettled` once its deadline has passed, and before every
+        // external call of the body (listing reads and transfers), so an expired match
+        // touches nothing.
+        if (deadline == 0) revert ZeroDeadline();
+        if (block.timestamp > deadline) revert SettlementExpired(matchId, deadline, block.timestamp);
         if (assetToken == address(0) || paymentToken == address(0)) revert ZeroAddress();
         if (buyer == address(0) || seller == address(0)) revert ZeroAddress();
         if (buyer == seller) revert BuyerEqualsSeller();
@@ -155,16 +171,7 @@ contract NiaraSettlement is TimelockedAccessControl, ProtocolPausable, Reentranc
         // Fees are always in USDT, so the order book only pays in USDT (Solana: `NotFeeMint`).
         if (paymentToken != feeToken) revert NotFeeToken(paymentToken);
 
-        // Trading mode is fixed by asset class: only Approved Equity listings settle here
-        // (FixedIncome/Credit/Currency trade P2P), and only against an Approved Currency.
-        IListingRegistry.Listing memory assetListing = listingRegistry.getListing(assetToken);
-        if (assetListing.status != IListingRegistry.ListingStatus.Approved) revert AssetListingNotApproved(assetToken);
-        if (assetListing.assetClass != IListingRegistry.AssetClass.Equity) revert AssetNotEquity(assetToken);
-        IListingRegistry.Listing memory paymentListing = listingRegistry.getListing(paymentToken);
-        if (
-            paymentListing.status != IListingRegistry.ListingStatus.Approved
-                || paymentListing.assetClass != IListingRegistry.AssetClass.Currency
-        ) revert PaymentTokenNotApprovedCurrency(paymentToken);
+        _requireOrderBookMarket(assetToken, paymentToken);
 
         // fee = ceil(paymentAmount * feeBps / 10_000), as on Solana (spec section 3.4). The
         // fee rounds UP, so an active fee is never truncated to zero and no amount trades
@@ -194,6 +201,21 @@ contract NiaraSettlement is TimelockedAccessControl, ProtocolPausable, Reentranc
             // transaction, including the event above.
             cashbackDistributor.recordFee(assetToken, paymentToken, feeCharged);
         }
+    }
+
+    /// @dev Order-book market gate. Trading mode is fixed by asset class: only Approved Equity
+    /// listings settle here (FixedIncome/Credit/Currency trade P2P), and only against an
+    /// Approved Currency. A separate function only to keep `settle` within the stack limit;
+    /// the checks and their order are the same as inline. `getListing` is a view call.
+    function _requireOrderBookMarket(address assetToken, address paymentToken) private view {
+        IListingRegistry.Listing memory assetListing = listingRegistry.getListing(assetToken);
+        if (assetListing.status != IListingRegistry.ListingStatus.Approved) revert AssetListingNotApproved(assetToken);
+        if (assetListing.assetClass != IListingRegistry.AssetClass.Equity) revert AssetNotEquity(assetToken);
+        IListingRegistry.Listing memory paymentListing = listingRegistry.getListing(paymentToken);
+        if (
+            paymentListing.status != IListingRegistry.ListingStatus.Approved
+                || paymentListing.assetClass != IListingRegistry.AssetClass.Currency
+        ) revert PaymentTokenNotApprovedCurrency(paymentToken);
     }
 
     /// @dev `safeTransferFrom` plus a balance-delta check on the receiver: reverts unless

@@ -60,6 +60,11 @@ contract DemoNiaraFlows is NiaraScriptBase {
 
     uint64 public constant DEAL_LIFETIME = 1 days;
 
+    /// @notice How long after the script's block the equity match may still settle: the
+    /// `deadline` passed to `NiaraSettlement.settle` (it reverts `SettlementExpired` after it).
+    /// One hour leaves room for the time between simulation and inclusion.
+    uint64 public constant SETTLE_DEADLINE_WINDOW = 1 hours;
+
     // Listing fee (spec §3.13), quoted for flows 1 and 2: a 1,000,000 mock USDT valuation at
     // 10 bps (the 0.1% pricing floor) is a 1,000 mock USDT fee, paid by the issuer.
     uint256 public constant LISTING_VALUATION = 1_000_000e6;
@@ -462,14 +467,7 @@ contract DemoNiaraFlows is NiaraScriptBase {
         vm.stopBroadcast();
         console2.log("1.7 buyer (investor A) took mock USDT from the faucet and approved it");
 
-        // The match id is the off-chain match UUID; here it is derived from the new share,
-        // so every run uses a fresh one (a match settles at most once).
-        bytes16 matchId = bytes16(keccak256(abi.encode("niara-demo-match", block.chainid, out.instrument)));
-        vm.startBroadcast(roles.operator);
-        uint256 feeCharged = d.settlement.settle{gas: callGas(TEMPO_GAS_SETTLE)}(
-            matchId, out.instrument, address(usdt), roles.investorA, roles.investorB, EQUITY_TRADE, EQUITY_PRICE
-        );
-        vm.stopBroadcast();
+        (bytes16 matchId, uint256 feeCharged) = _settleEquityMatch(roles, d, out.instrument);
         console2.log("1.8 operator settled the match -> fee (mock USDT, 6 decimals):", feeCharged);
 
         vm.startBroadcast(roles.issuer);
@@ -492,6 +490,25 @@ contract DemoNiaraFlows is NiaraScriptBase {
             revert DemoCheckFailed("equity: cashback left behind");
         }
         if (!d.settlement.settledMatches(matchId)) revert DemoCheckFailed("equity: match not marked settled");
+    }
+
+    /// @dev Step 1.8, the operator settles the equity match: investor A buys `EQUITY_TRADE`
+    /// shares of `instrument` from investor B for `EQUITY_PRICE` mock USDT, with a deadline
+    /// `SETTLE_DEADLINE_WINDOW` after this block. Its own function only to keep `equityFlow`
+    /// within the stack limit.
+    function _settleEquityMatch(Roles memory roles, Deployment memory d, address instrument)
+        internal
+        returns (bytes16 matchId, uint256 feeCharged)
+    {
+        // The match id is the off-chain match UUID; here it is derived from the new share,
+        // so every run uses a fresh one (a match settles at most once).
+        matchId = bytes16(keccak256(abi.encode("niara-demo-match", block.chainid, instrument)));
+        uint64 deadline = uint64(block.timestamp) + SETTLE_DEADLINE_WINDOW;
+        vm.startBroadcast(roles.operator);
+        feeCharged = d.settlement.settle{gas: callGas(TEMPO_GAS_SETTLE)}(
+            matchId, instrument, address(d.mockUsdt), roles.investorA, roles.investorB, EQUITY_TRADE, EQUITY_PRICE, deadline
+        );
+        vm.stopBroadcast();
     }
 
     /// @notice FLOW 2, fixed income as a P2P deal: the issuer pays the bond's listing fee;

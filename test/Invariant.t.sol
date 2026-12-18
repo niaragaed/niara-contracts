@@ -463,6 +463,12 @@ contract InvariantTest is ListingFeeHelpers {
         }
     }
 
+    /// @notice Settlement deadline (spec §2): no settlement succeeds with a zero deadline or
+    /// after its deadline has passed.
+    function invariant_NoSettlementAfterDeadline() public view {
+        assertEq(handler.ghost_settledAfterDeadline(), 0);
+    }
+
     /// @notice Delisted is final: once delisted, a token never leaves that status.
     function invariant_DelistedIsFinal() public view {
         address[4] memory tokens = [address(nativeEquity), address(nativeBond), address(usdt), address(wbtc)];

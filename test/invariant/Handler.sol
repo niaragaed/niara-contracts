@@ -75,6 +75,10 @@ contract Handler is Test {
     uint256 public ghost_replayedSettlements;
     uint128 internal matchCounter;
 
+    /// @notice Settlements that succeeded with a zero deadline or after their deadline had
+    /// passed. Must stay zero (spec §2: a match never settles after its expiry).
+    uint256 public ghost_settledAfterDeadline;
+
     /// @notice Successful settlements, cashback withdrawals or protocol-fee withdrawals while
     /// the protocol was paused. Must stay zero (spec §3.3, pause principle).
     uint256 public ghost_payoutsWhilePaused;
@@ -366,6 +370,7 @@ contract Handler is Test {
         address paymentToken;
         uint256 assetAmount;
         uint256 paymentAmount;
+        uint64 deadline;
         uint256 cashbackBefore;
         uint256 sellerPaymentBefore;
         uint256 buyerAssetBefore;
@@ -395,12 +400,13 @@ contract Handler is Test {
         IERC20(c.paymentToken).approve(address(settlement), c.paymentAmount);
 
         c.matchId = _pickMatchId(buyerSeed);
+        c.deadline = _pickDeadline(assetAmountSeed / 11);
         c.cashbackBefore = distributor.cashbackBalance(c.asset, c.paymentToken);
         c.sellerPaymentBefore = IERC20(c.paymentToken).balanceOf(c.seller);
         c.buyerAssetBefore = IERC20(c.asset).balanceOf(c.buyer);
         vm.prank(settlementOperator);
         uint256 feeCharged = settlement.settle(
-            c.matchId, c.asset, c.paymentToken, c.buyer, c.seller, c.assetAmount, c.paymentAmount
+            c.matchId, c.asset, c.paymentToken, c.buyer, c.seller, c.assetAmount, c.paymentAmount, c.deadline
         );
         _recordSettleOutcome(c, feeCharged);
     }
@@ -410,6 +416,7 @@ contract Handler is Test {
         if (ghost_matchSettled[c.matchId]) ghost_replayedSettlements++;
         ghost_matchSettled[c.matchId] = true;
         ghost_settledMatchIds.push(c.matchId);
+        if (c.deadline == 0 || block.timestamp > c.deadline) ghost_settledAfterDeadline++;
         _recordSettleGhosts(c.asset, c.paymentToken, feeCharged, c.cashbackBefore);
         if (registry.paused()) ghost_payoutsWhilePaused++;
         if (registry.getListing(c.asset).cashbackFrozen) {
@@ -438,6 +445,14 @@ contract Handler is Test {
         uint256 settled = ghost_settledMatchIds.length;
         if (_chaos(seed / 7) && settled > 0) return ghost_settledMatchIds[seed % settled];
         return bytes16(++matchCounter);
+    }
+
+    /// @dev Usually a deadline one hour ahead; on the chaotic path an unset (zero) deadline or
+    /// one that passed a second ago, which `settle` must refuse.
+    function _pickDeadline(uint256 seed) internal view returns (uint64) {
+        if (!_chaos(seed)) return uint64(block.timestamp + 1 hours);
+        if (seed % 2 == 0 || block.timestamp == 0) return 0;
+        return uint64(block.timestamp - 1);
     }
 
     /// @notice Number of match ids that settled (for the invariant's per-id check).

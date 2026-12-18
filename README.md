@@ -80,6 +80,18 @@ match settles at most once (`MatchAlreadySettled`), and `Settled` carries the `m
 A settlement that reverts does not consume its id. The all-zero id is rejected
 (`ZeroMatchId`).
 
+Settlement deadline: `settle` takes a `uint64 deadline` (unix seconds) last and reverts
+`SettlementExpired(matchId, deadline, block.timestamp)` once `block.timestamp > deadline`,
+so a transaction still pending when its match expires can never be mined into a settlement
+later (spec §2: a match never settles after `expiresAt`). The deadline is inclusive: a
+settlement mined in the deadline's own second settles. A zero deadline is rejected
+(`ZeroDeadline`). The check runs right after the match-id checks (so a replay of a settled
+match still reports `MatchAlreadySettled` after its deadline) and before every external
+call of the body. `Settled` does not carry the deadline: it is in the calldata, and the
+event keeps its signature, which the engine filters on (topic0). Since the spec's
+`expiresAt` is exclusive (`now < expiresAt` settles), the engine passes
+`deadline = expiresAt - 1`.
+
 Fee rounding: `fee = ceil(paymentAmount * feeBps / 10_000)`, as on Solana. The fee rounds
 up, so an active fee is never truncated to zero and no amount trades fee-free; the seller
 must be left with more than zero (`ZeroSellerProceeds`), which only rules out a 1-unit
@@ -268,13 +280,17 @@ FOUNDRY_INVARIANT_RUNS=16 forge coverage --report lcov
 
 `FOUNDRY_INVARIANT_RUNS=16` runs the invariant suites with 16 runs instead of the 256 in
 `foundry.toml`, to keep the coverage run short. It writes `lcov.info` (git-ignored). Figures below are for `src/` only (the report also lists
-`script/`), summed from `lcov.info` on 2026-11-14 with 643 tests passing:
+`script/`), summed from `lcov.info` on 2026-12-18 with 711 tests passing. That run used
+forge 1.3.5, which fails `test_RequireReady_RevertsBeforeDeployPhase2` with a
+`CreateCollision` (a forge-version issue, the same at `ffbfa68`; forge writes no report
+while a test fails). The test covers script code only, so it was left out with
+`--no-match-test`:
 
 | Metric    | Hit / found | Coverage |
 |-----------|-------------|----------|
-| Lines     | 600 / 600   | 100.00%  |
-| Branches  | 140 / 140   | 100.00%  |
-| Functions | 100 / 100   | 100.00%  |
+| Lines     | 604 / 604   | 100.00%  |
+| Branches  | 142 / 142   | 100.00%  |
+| Functions | 101 / 101   | 100.00%  |
 
 Do not add `--ir-minimum`: it can misreport lines, so its numbers would not be comparable
 with the ones above. Coverage is not a substitute for the

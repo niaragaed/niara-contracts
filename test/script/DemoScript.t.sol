@@ -79,6 +79,37 @@ contract DemoScriptTest is Test {
         assertEq(d.distributor.cashbackBalance(out.instrument, address(usdt)), 0);
     }
 
+    /// @notice The demo's `settle` carries a deadline `SETTLE_DEADLINE_WINDOW` (one hour) after
+    /// the script's block: the one call to `settle` has exactly this calldata. The share's
+    /// address is predicted from the factory's nonce (it deploys with CREATE), and the match id
+    /// is derived from it as the script does.
+    function test_EquityFlow_SettlesWithADeadlineOneWindowAhead() public {
+        assertEq(demo.SETTLE_DEADLINE_WINDOW(), 1 hours);
+        address share = vm.computeCreateAddress(address(d.factory), vm.getNonce(address(d.factory)));
+        bytes16 matchId = bytes16(keccak256(abi.encode("niara-demo-match", block.chainid, share)));
+        uint64 deadline = uint64(block.timestamp + 1 hours);
+
+        vm.expectCall(
+            address(d.settlement),
+            abi.encodeCall(
+                NiaraSettlement.settle,
+                (
+                    matchId,
+                    share,
+                    address(usdt),
+                    roles.investorA,
+                    roles.investorB,
+                    demo.EQUITY_TRADE(),
+                    demo.EQUITY_PRICE(),
+                    deadline
+                )
+            ),
+            1
+        );
+        DemoNiaraFlows.Outcome memory out = demo.equityFlow(roles, d);
+        assertEq(out.instrument, share);
+    }
+
     /// @notice The share is approved by the listing fee (spec §3.13): 1,000,000 mock USDT
     /// valuation at 10 bps, quoted by the listing authority and paid by the issuer.
     function test_EquityFlow_PaysTheQuotedListingFee() public {

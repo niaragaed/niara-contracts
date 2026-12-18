@@ -47,6 +47,11 @@ contract IntegrationTest is ListingFeeHelpers {
         return bytes16(++matchCounter);
     }
 
+    /// @dev A settlement deadline still open: one hour after the current block.
+    function _deadline() internal view returns (uint64) {
+        return uint64(block.timestamp + 1 hours);
+    }
+
     function setUp() public {
         registry = new ListingRegistry(admin, listingAuthority, TIMELOCK_DELAY);
         distributor = new CashbackDistributor(admin, address(registry), TIMELOCK_DELAY, 1_000);
@@ -131,7 +136,7 @@ contract IntegrationTest is ListingFeeHelpers {
         usdt.approve(address(settlement), 10_000e6);
 
         vm.prank(settlementOperator);
-        uint256 feeCharged = settlement.settle(_nextMatchId(), address(acme), address(usdt), buyer, seller, 100 ether, 10_000e6);
+        uint256 feeCharged = settlement.settle(_nextMatchId(), address(acme), address(usdt), buyer, seller, 100 ether, 10_000e6, _deadline());
 
         uint256 expectedFee = (10_000e6 * settlement.feeBps() + 9_999) / 10_000; // ceil
         assertEq(feeCharged, expectedFee);
@@ -162,7 +167,7 @@ contract IntegrationTest is ListingFeeHelpers {
         usdt.approve(address(settlement), 100e6);
         vm.prank(settlementOperator);
         vm.expectRevert(abi.encodeWithSelector(NiaraSettlement.AssetListingNotApproved.selector, address(acme)));
-        settlement.settle(_nextMatchId(), address(acme), address(usdt), buyer, seller, 1 ether, 100e6);
+        settlement.settle(_nextMatchId(), address(acme), address(usdt), buyer, seller, 1 ether, 100e6, _deadline());
     }
 
     /// @notice One shared pause (spec §3.3): a single `registry.pause()` stops issuance
@@ -188,7 +193,7 @@ contract IntegrationTest is ListingFeeHelpers {
         vm.prank(buyer);
         usdt.approve(address(settlement), type(uint256).max);
         vm.prank(settlementOperator);
-        uint256 fee = settlement.settle(_nextMatchId(), address(acme), address(usdt), buyer, seller, 100 ether, 10_000e6);
+        uint256 fee = settlement.settle(_nextMatchId(), address(acme), address(usdt), buyer, seller, 100 ether, 10_000e6, _deadline());
         uint256 cashback = distributor.cashbackBalance(address(acme), address(usdt));
         uint256 protocolShare = distributor.protocolBalance(address(usdt));
         assertEq(cashback + protocolShare, fee);
@@ -208,7 +213,7 @@ contract IntegrationTest is ListingFeeHelpers {
 
         vm.prank(settlementOperator);
         vm.expectRevert(Pausable.EnforcedPause.selector);
-        settlement.settle(_nextMatchId(), address(acme), address(usdt), buyer, seller, 1 ether, 100e6);
+        settlement.settle(_nextMatchId(), address(acme), address(usdt), buyer, seller, 1 ether, 100e6, _deadline());
 
         vm.prank(issuer);
         vm.expectRevert(Pausable.EnforcedPause.selector);
@@ -231,7 +236,7 @@ contract IntegrationTest is ListingFeeHelpers {
         vm.prank(listingAuthority);
         registry.approveIssuance(address(acme), batch2);
         vm.prank(settlementOperator);
-        settlement.settle(_nextMatchId(), address(acme), address(usdt), buyer, seller, 1 ether, 100e6);
+        settlement.settle(_nextMatchId(), address(acme), address(usdt), buyer, seller, 1 ether, 100e6, _deadline());
         vm.prank(issuer);
         distributor.withdraw(address(acme), address(usdt));
         assertGe(usdt.balanceOf(issuer), cashback);
@@ -265,7 +270,7 @@ contract IntegrationTest is ListingFeeHelpers {
         usdt.approve(address(settlement), 10_000e6);
         vm.prank(settlementOperator);
         vm.expectRevert(abi.encodeWithSelector(NiaraSettlement.AssetListingNotApproved.selector, address(assetToken)));
-        settlement.settle(_nextMatchId(), address(assetToken), address(usdt), buyer, seller, 100 ether, 10_000e6);
+        settlement.settle(_nextMatchId(), address(assetToken), address(usdt), buyer, seller, 100 ether, 10_000e6, _deadline());
 
         // 3. Redemption: the holder returns part of the tokens for the real-world asset.
         vm.prank(seller);

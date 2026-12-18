@@ -112,6 +112,12 @@ contract NiaraSettlementTest is ListingFeeHelpers {
         return bytes16(++matchCounter);
     }
 
+    /// @dev A settlement deadline still open: one hour after the current block (internal:
+    /// does not consume a pending prank).
+    function _deadline() internal view returns (uint64) {
+        return uint64(block.timestamp + 1 hours);
+    }
+
     // ── Listing helpers ────────────────────────────────────────────────────────────────
 
     /// @dev Creates a native instrument, submits its listing, approves it by paying the
@@ -147,7 +153,7 @@ contract NiaraSettlementTest is ListingFeeHelpers {
         vm.expectRevert(
             abi.encodeWithSelector(IAccessControl.AccessControlUnauthorizedAccount.selector, seller, settlementOperatorRole)
         );
-        settlement.settle(_nextMatchId(), address(assetToken), address(usdt), buyer, seller, 10 ether, 1_000e6);
+        settlement.settle(_nextMatchId(), address(assetToken), address(usdt), buyer, seller, 10 ether, 1_000e6, _deadline());
     }
 
     function test_Settle_TransfersAssetAndPayment_USDT() public {
@@ -155,7 +161,7 @@ contract NiaraSettlementTest is ListingFeeHelpers {
         uint256 expectedFee = (paymentAmount * settlement.feeBps() + 9_999) / 10_000; // ceil
 
         vm.prank(operator);
-        uint256 feeCharged = settlement.settle(_nextMatchId(), address(assetToken), address(usdt), buyer, seller, 10 ether, paymentAmount);
+        uint256 feeCharged = settlement.settle(_nextMatchId(), address(assetToken), address(usdt), buyer, seller, 10 ether, paymentAmount, _deadline());
 
         assertEq(feeCharged, expectedFee);
         assertEq(assetToken.balanceOf(buyer), 10 ether);
@@ -172,7 +178,7 @@ contract NiaraSettlementTest is ListingFeeHelpers {
 
         vm.prank(operator);
         vm.expectRevert(abi.encodeWithSelector(NiaraSettlement.NotFeeToken.selector, address(wbtc)));
-        settlement.settle(_nextMatchId(), address(assetToken), address(wbtc), buyer, seller, 5 ether, 1e8);
+        settlement.settle(_nextMatchId(), address(assetToken), address(wbtc), buyer, seller, 5 ether, 1e8, _deadline());
 
         assertEq(assetToken.balanceOf(buyer), 0);
         assertEq(wbtc.balanceOf(seller), 0);
@@ -186,7 +192,7 @@ contract NiaraSettlementTest is ListingFeeHelpers {
         uint256 fee = (paymentAmount * settlement.feeBps() + 9_999) / 10_000; // ceil
 
         vm.prank(operator);
-        settlement.settle(_nextMatchId(), address(assetToken), address(usdt), buyer, seller, 10 ether, paymentAmount);
+        settlement.settle(_nextMatchId(), address(assetToken), address(usdt), buyer, seller, 10 ether, paymentAmount, _deadline());
 
         assertEq(assetToken.balanceOf(buyer), 10 ether);
         assertEq(usdt.balanceOf(buyer), 1_000_000e6 - paymentAmount);
@@ -198,7 +204,7 @@ contract NiaraSettlementTest is ListingFeeHelpers {
         // Default feeBps = 50 (0.5%). 123_456_789 * 50 / 10_000 = 617_283.945, rounded UP.
         uint256 paymentAmount = 123_456_789;
         vm.prank(operator);
-        uint256 feeCharged = settlement.settle(_nextMatchId(), address(assetToken), address(usdt), buyer, seller, 1 ether, paymentAmount);
+        uint256 feeCharged = settlement.settle(_nextMatchId(), address(assetToken), address(usdt), buyer, seller, 1 ether, paymentAmount, _deadline());
         assertEq(feeCharged, 617_284);
         assertEq(usdt.balanceOf(seller), paymentAmount - 617_284);
         assertEq(usdt.balanceOf(address(distributor)), 617_284);
@@ -207,7 +213,7 @@ contract NiaraSettlementTest is ListingFeeHelpers {
     /// @notice An exact multiple is not rounded: 0.5% of 200 is exactly 1.
     function test_Settle_FeeIsExactWhenThereIsNoRemainder() public {
         vm.prank(operator);
-        uint256 feeCharged = settlement.settle(_nextMatchId(), address(assetToken), address(usdt), buyer, seller, 1, 200);
+        uint256 feeCharged = settlement.settle(_nextMatchId(), address(assetToken), address(usdt), buyer, seller, 1, 200, _deadline());
         assertEq(feeCharged, 1);
     }
 
@@ -215,7 +221,7 @@ contract NiaraSettlementTest is ListingFeeHelpers {
     /// 201 * 50 / 10_000 = 1.005 -> 2.
     function test_Settle_FeeRoundsUpOnAnyRemainder() public {
         vm.prank(operator);
-        uint256 feeCharged = settlement.settle(_nextMatchId(), address(assetToken), address(usdt), buyer, seller, 1, 201);
+        uint256 feeCharged = settlement.settle(_nextMatchId(), address(assetToken), address(usdt), buyer, seller, 1, 201, _deadline());
         assertEq(feeCharged, 2);
         assertEq(usdt.balanceOf(seller), 199);
     }
@@ -224,7 +230,7 @@ contract NiaraSettlementTest is ListingFeeHelpers {
     /// settles and pays a fee of 1: no amount trades fee-free while the fee is active.
     function test_Settle_SmallAmountPaysAFeeInsteadOfTruncatingToZero() public {
         vm.prank(operator);
-        uint256 feeCharged = settlement.settle(_nextMatchId(), address(assetToken), address(usdt), buyer, seller, 1, 199);
+        uint256 feeCharged = settlement.settle(_nextMatchId(), address(assetToken), address(usdt), buyer, seller, 1, 199, _deadline());
         assertEq(feeCharged, 1);
         assertEq(usdt.balanceOf(seller), 198);
         assertEq(usdt.balanceOf(address(distributor)), 1);
@@ -238,7 +244,7 @@ contract NiaraSettlementTest is ListingFeeHelpers {
         _setFeeBps(feeBps_);
 
         vm.prank(operator);
-        uint256 fee = settlement.settle(_nextMatchId(), address(assetToken), address(usdt), buyer, seller, 1, paymentAmount);
+        uint256 fee = settlement.settle(_nextMatchId(), address(assetToken), address(usdt), buyer, seller, 1, paymentAmount, _deadline());
 
         uint256 exact = paymentAmount * feeBps_;
         assertGe(fee * 10_000, exact);
@@ -256,7 +262,7 @@ contract NiaraSettlementTest is ListingFeeHelpers {
         vm.expectRevert(
             abi.encodeWithSelector(IERC20Errors.ERC20InsufficientAllowance.selector, address(settlement), 0, 10 ether)
         );
-        settlement.settle(_nextMatchId(), address(assetToken), address(usdt), buyer, seller, 10 ether, 1_000e6);
+        settlement.settle(_nextMatchId(), address(assetToken), address(usdt), buyer, seller, 10 ether, 1_000e6, _deadline());
     }
 
     function test_Settle_RevertsWithoutBuyerAllowance() public {
@@ -265,31 +271,31 @@ contract NiaraSettlementTest is ListingFeeHelpers {
 
         vm.prank(operator);
         vm.expectRevert();
-        settlement.settle(_nextMatchId(), address(assetToken), address(usdt), buyer, seller, 10 ether, 1_000e6);
+        settlement.settle(_nextMatchId(), address(assetToken), address(usdt), buyer, seller, 10 ether, 1_000e6, _deadline());
     }
 
     function test_Settle_RevertsOnZeroAssetAmount() public {
         vm.prank(operator);
         vm.expectRevert(NiaraSettlement.ZeroAmount.selector);
-        settlement.settle(_nextMatchId(), address(assetToken), address(usdt), buyer, seller, 0, 1_000e6);
+        settlement.settle(_nextMatchId(), address(assetToken), address(usdt), buyer, seller, 0, 1_000e6, _deadline());
     }
 
     function test_Settle_RevertsOnZeroPaymentAmount() public {
         vm.prank(operator);
         vm.expectRevert(NiaraSettlement.ZeroAmount.selector);
-        settlement.settle(_nextMatchId(), address(assetToken), address(usdt), buyer, seller, 10 ether, 0);
+        settlement.settle(_nextMatchId(), address(assetToken), address(usdt), buyer, seller, 10 ether, 0, _deadline());
     }
 
     function test_Settle_RevertsIfBuyerEqualsSeller() public {
         vm.prank(operator);
         vm.expectRevert(NiaraSettlement.BuyerEqualsSeller.selector);
-        settlement.settle(_nextMatchId(), address(assetToken), address(usdt), seller, seller, 10 ether, 1_000e6);
+        settlement.settle(_nextMatchId(), address(assetToken), address(usdt), seller, seller, 10 ether, 1_000e6, _deadline());
     }
 
     function test_Settle_RevertsOnZeroTokenAddress() public {
         vm.prank(operator);
         vm.expectRevert(NiaraSettlement.ZeroAddress.selector);
-        settlement.settle(_nextMatchId(), address(0), address(usdt), buyer, seller, 10 ether, 1_000e6);
+        settlement.settle(_nextMatchId(), address(0), address(usdt), buyer, seller, 10 ether, 1_000e6, _deadline());
     }
 
     /// @notice The fee rounds up, so a 1-unit payment would be all fee (ceil(1 * 50 /
@@ -298,7 +304,7 @@ contract NiaraSettlementTest is ListingFeeHelpers {
     function test_Settle_RevertsWhenSellerWouldGetNothing() public {
         vm.prank(operator);
         vm.expectRevert(NiaraSettlement.ZeroSellerProceeds.selector);
-        settlement.settle(_nextMatchId(), address(assetToken), address(usdt), buyer, seller, 1, 1);
+        settlement.settle(_nextMatchId(), address(assetToken), address(usdt), buyer, seller, 1, 1, _deadline());
 
         assertEq(assetToken.balanceOf(buyer), 0);
         assertEq(usdt.balanceOf(address(distributor)), 0);
@@ -308,7 +314,7 @@ contract NiaraSettlementTest is ListingFeeHelpers {
     /// seller 1.
     function test_Settle_SmallestPaymentThatLeavesTheSellerSomething() public {
         vm.prank(operator);
-        uint256 feeCharged = settlement.settle(_nextMatchId(), address(assetToken), address(usdt), buyer, seller, 1, 2);
+        uint256 feeCharged = settlement.settle(_nextMatchId(), address(assetToken), address(usdt), buyer, seller, 1, 2, _deadline());
 
         assertEq(feeCharged, 1);
         assertEq(usdt.balanceOf(seller), 1);
@@ -319,7 +325,7 @@ contract NiaraSettlementTest is ListingFeeHelpers {
         _setFeeBps(0);
 
         vm.prank(operator);
-        uint256 feeCharged = settlement.settle(_nextMatchId(), address(assetToken), address(usdt), buyer, seller, 1, 1);
+        uint256 feeCharged = settlement.settle(_nextMatchId(), address(assetToken), address(usdt), buyer, seller, 1, 1, _deadline());
 
         assertEq(feeCharged, 0);
         assertEq(usdt.balanceOf(address(distributor)), 0);
@@ -333,7 +339,7 @@ contract NiaraSettlementTest is ListingFeeHelpers {
 
         vm.prank(operator);
         vm.expectRevert(Pausable.EnforcedPause.selector);
-        settlement.settle(_nextMatchId(), address(assetToken), address(usdt), buyer, seller, 10 ether, 1_000e6);
+        settlement.settle(_nextMatchId(), address(assetToken), address(usdt), buyer, seller, 10 ether, 1_000e6, _deadline());
         assertEq(assetToken.balanceOf(buyer), 0);
     }
 
@@ -435,13 +441,13 @@ contract NiaraSettlementTest is ListingFeeHelpers {
         evilAsset.armOnTransferFrom(
             address(settlement),
             abi.encodeWithSelector(
-                settlement.settle.selector, REENTRANT_MATCH_ID, address(assetToken), address(usdt), buyer, seller, 1 ether, 100e6
+                settlement.settle.selector, REENTRANT_MATCH_ID, address(assetToken), address(usdt), buyer, seller, 1 ether, 100e6, _deadline()
             )
         );
 
         vm.prank(operator);
         vm.expectRevert(abi.encodeWithSelector(NiaraSettlement.AssetListingNotApproved.selector, address(evilAsset)));
-        settlement.settle(_nextMatchId(), address(evilAsset), address(usdt), buyer, seller, 10 ether, 1_000e6);
+        settlement.settle(_nextMatchId(), address(evilAsset), address(usdt), buyer, seller, 10 ether, 1_000e6, _deadline());
 
         assertFalse(evilAsset.reentered());
         assertEq(evilAsset.balanceOf(buyer), 0);
@@ -459,7 +465,7 @@ contract NiaraSettlementTest is ListingFeeHelpers {
         evilPayment.approve(address(settlement), type(uint256).max);
 
         bytes memory reentrantCall = abi.encodeWithSelector(
-            settlement.settle.selector, REENTRANT_MATCH_ID, address(assetToken), address(evilPayment), buyer, seller, 10 ether, 1_000e6
+            settlement.settle.selector, REENTRANT_MATCH_ID, address(assetToken), address(evilPayment), buyer, seller, 10 ether, 1_000e6, _deadline()
         );
         evilPayment.arm(address(settlement), reentrantCall);
 
@@ -467,7 +473,7 @@ contract NiaraSettlementTest is ListingFeeHelpers {
 
         vm.prank(operator);
         vm.expectRevert();
-        settlement.settle(_nextMatchId(), address(assetToken), address(evilPayment), buyer, seller, 10 ether, 1_000e6);
+        settlement.settle(_nextMatchId(), address(assetToken), address(evilPayment), buyer, seller, 10 ether, 1_000e6, _deadline());
 
         assertEq(assetToken.balanceOf(seller), sellerAssetBalanceBefore);
     }
@@ -487,7 +493,7 @@ contract NiaraSettlementTest is ListingFeeHelpers {
         vm.recordLogs();
 
         vm.prank(operator);
-        settlement.settle(_nextMatchId(), address(assetToken), address(usdt), buyer, seller, 10 ether, 1_000e6);
+        settlement.settle(_nextMatchId(), address(assetToken), address(usdt), buyer, seller, 10 ether, 1_000e6, _deadline());
 
         Vm.Log[] memory logs = vm.getRecordedLogs();
         bytes32 settledTopic = keccak256("Settled(bytes16,address,address,address,address,uint256,uint256,uint256)");
@@ -525,14 +531,14 @@ contract NiaraSettlementTest is ListingFeeHelpers {
         evilPayment.armOnTransferFrom(
             address(settlement),
             abi.encodeWithSelector(
-                settlement.settle.selector, REENTRANT_MATCH_ID, address(assetToken), address(evilPayment), buyer, seller, 1 ether, 100e6
+                settlement.settle.selector, REENTRANT_MATCH_ID, address(assetToken), address(evilPayment), buyer, seller, 1 ether, 100e6, _deadline()
             )
         );
 
         uint256 sellerAssetBefore = assetToken.balanceOf(seller);
 
         vm.prank(operator);
-        uint256 feeCharged = settlement.settle(_nextMatchId(), address(assetToken), address(evilPayment), buyer, seller, 10 ether, 1_000e6);
+        uint256 feeCharged = settlement.settle(_nextMatchId(), address(assetToken), address(evilPayment), buyer, seller, 10 ether, 1_000e6, _deadline());
 
         assertTrue(evilPayment.reentered());
         assertFalse(evilPayment.reentrantSucceeded());
@@ -586,7 +592,7 @@ contract NiaraSettlementTest is ListingFeeHelpers {
         vm.expectRevert(
             abi.encodeWithSelector(IAccessControl.AccessControlUnauthorizedAccount.selector, seller, settlementOperatorRole)
         );
-        settlement.settle(_nextMatchId(), address(assetToken), address(usdt), buyer, seller, 10 ether, 1_000e6);
+        settlement.settle(_nextMatchId(), address(assetToken), address(usdt), buyer, seller, 10 ether, 1_000e6, _deadline());
     }
 
     /// @notice End to end: the registry pause blocks `settle`; unpausing restores it.
@@ -597,14 +603,14 @@ contract NiaraSettlementTest is ListingFeeHelpers {
 
         vm.prank(operator);
         vm.expectRevert(Pausable.EnforcedPause.selector);
-        settlement.settle(_nextMatchId(), address(assetToken), address(usdt), buyer, seller, 10 ether, 1_000e6);
+        settlement.settle(_nextMatchId(), address(assetToken), address(usdt), buyer, seller, 10 ether, 1_000e6, _deadline());
 
         vm.prank(admin);
         registry.unpause();
         assertFalse(settlement.paused());
 
         vm.prank(operator);
-        uint256 feeCharged = settlement.settle(_nextMatchId(), address(assetToken), address(usdt), buyer, seller, 10 ether, 1_000e6);
+        uint256 feeCharged = settlement.settle(_nextMatchId(), address(assetToken), address(usdt), buyer, seller, 10 ether, 1_000e6, _deadline());
         assertGt(feeCharged, 0);
         assertEq(assetToken.balanceOf(buyer), 10 ether);
     }
@@ -705,7 +711,7 @@ contract NiaraSettlementTest is ListingFeeHelpers {
     /// stays withdrawable: the distributor keeps balances per token.
     function test_FeeToken_SwitchMovesSettlementToNewTokenAndKeepsOldCashback() public {
         vm.prank(operator);
-        uint256 oldFee = settlement.settle(_nextMatchId(), address(assetToken), address(usdt), buyer, seller, 10 ether, 1_000e6);
+        uint256 oldFee = settlement.settle(_nextMatchId(), address(assetToken), address(usdt), buyer, seller, 10 ether, 1_000e6, _deadline());
         uint256 oldCashback = (oldFee * distributor.cashbackBps()) / 10_000;
         assertEq(distributor.cashbackBalance(address(assetToken), address(usdt)), oldCashback);
 
@@ -713,10 +719,10 @@ contract NiaraSettlementTest is ListingFeeHelpers {
 
         vm.prank(operator);
         vm.expectRevert(abi.encodeWithSelector(NiaraSettlement.NotFeeToken.selector, address(usdt)));
-        settlement.settle(_nextMatchId(), address(assetToken), address(usdt), buyer, seller, 10 ether, 1_000e6);
+        settlement.settle(_nextMatchId(), address(assetToken), address(usdt), buyer, seller, 10 ether, 1_000e6, _deadline());
 
         vm.prank(operator);
-        uint256 newFee = settlement.settle(_nextMatchId(), address(assetToken), address(wbtc), buyer, seller, 5 ether, 1e8);
+        uint256 newFee = settlement.settle(_nextMatchId(), address(assetToken), address(wbtc), buyer, seller, 5 ether, 1e8, _deadline());
         assertEq(wbtc.balanceOf(address(distributor)), newFee);
         assertEq(wbtc.balanceOf(seller), 1e8 - newFee);
 
@@ -735,7 +741,7 @@ contract NiaraSettlementTest is ListingFeeHelpers {
         MockUSDT unlisted = new MockUSDT();
         vm.prank(operator);
         vm.expectRevert(abi.encodeWithSelector(NiaraSettlement.AssetListingNotApproved.selector, address(unlisted)));
-        settlement.settle(_nextMatchId(), address(unlisted), address(usdt), buyer, seller, 10 ether, 1_000e6);
+        settlement.settle(_nextMatchId(), address(unlisted), address(usdt), buyer, seller, 10 ether, 1_000e6, _deadline());
     }
 
     function test_Settle_RevertsForPendingAsset() public {
@@ -747,7 +753,7 @@ contract NiaraSettlementTest is ListingFeeHelpers {
 
         vm.prank(operator);
         vm.expectRevert(abi.encodeWithSelector(NiaraSettlement.AssetListingNotApproved.selector, pending));
-        settlement.settle(_nextMatchId(), pending, address(usdt), buyer, seller, 10 ether, 1_000e6);
+        settlement.settle(_nextMatchId(), pending, address(usdt), buyer, seller, 10 ether, 1_000e6, _deadline());
     }
 
     /// @notice A listing whose fee is quoted but not paid is not tradable (spec §3.13).
@@ -763,7 +769,7 @@ contract NiaraSettlementTest is ListingFeeHelpers {
 
         vm.prank(operator);
         vm.expectRevert(abi.encodeWithSelector(NiaraSettlement.AssetListingNotApproved.selector, quoted));
-        settlement.settle(_nextMatchId(), quoted, address(usdt), buyer, seller, 10 ether, 1_000e6);
+        settlement.settle(_nextMatchId(), quoted, address(usdt), buyer, seller, 10 ether, 1_000e6, _deadline());
     }
 
     function test_Settle_RevertsForSuspendedAsset() public {
@@ -772,7 +778,7 @@ contract NiaraSettlementTest is ListingFeeHelpers {
 
         vm.prank(operator);
         vm.expectRevert(abi.encodeWithSelector(NiaraSettlement.AssetListingNotApproved.selector, address(assetToken)));
-        settlement.settle(_nextMatchId(), address(assetToken), address(usdt), buyer, seller, 10 ether, 1_000e6);
+        settlement.settle(_nextMatchId(), address(assetToken), address(usdt), buyer, seller, 10 ether, 1_000e6, _deadline());
     }
 
     function test_Settle_ResumesAfterReapproval() public {
@@ -782,7 +788,7 @@ contract NiaraSettlementTest is ListingFeeHelpers {
         registry.approveListing(address(assetToken));
 
         vm.prank(operator);
-        settlement.settle(_nextMatchId(), address(assetToken), address(usdt), buyer, seller, 10 ether, 1_000e6);
+        settlement.settle(_nextMatchId(), address(assetToken), address(usdt), buyer, seller, 10 ether, 1_000e6, _deadline());
         assertEq(assetToken.balanceOf(buyer), 10 ether);
     }
 
@@ -792,7 +798,7 @@ contract NiaraSettlementTest is ListingFeeHelpers {
 
         vm.prank(operator);
         vm.expectRevert(abi.encodeWithSelector(NiaraSettlement.AssetListingNotApproved.selector, address(assetToken)));
-        settlement.settle(_nextMatchId(), address(assetToken), address(usdt), buyer, seller, 10 ether, 1_000e6);
+        settlement.settle(_nextMatchId(), address(assetToken), address(usdt), buyer, seller, 10 ether, 1_000e6, _deadline());
     }
 
     function test_Settle_RevertsForApprovedFixedIncome() public {
@@ -802,7 +808,7 @@ contract NiaraSettlementTest is ListingFeeHelpers {
 
         vm.prank(operator);
         vm.expectRevert(abi.encodeWithSelector(NiaraSettlement.AssetNotEquity.selector, address(bond)));
-        settlement.settle(_nextMatchId(), address(bond), address(usdt), buyer, seller, 10 ether, 1_000e6);
+        settlement.settle(_nextMatchId(), address(bond), address(usdt), buyer, seller, 10 ether, 1_000e6, _deadline());
     }
 
     function test_Settle_RevertsForApprovedCredit() public {
@@ -812,7 +818,7 @@ contract NiaraSettlementTest is ListingFeeHelpers {
 
         vm.prank(operator);
         vm.expectRevert(abi.encodeWithSelector(NiaraSettlement.AssetNotEquity.selector, address(loan)));
-        settlement.settle(_nextMatchId(), address(loan), address(usdt), buyer, seller, 10 ether, 1_000e6);
+        settlement.settle(_nextMatchId(), address(loan), address(usdt), buyer, seller, 10 ether, 1_000e6, _deadline());
     }
 
     /// @notice An Approved Currency is not an order-book asset: USDT cannot be the "asset"
@@ -824,7 +830,7 @@ contract NiaraSettlementTest is ListingFeeHelpers {
 
         vm.prank(operator);
         vm.expectRevert(abi.encodeWithSelector(NiaraSettlement.AssetNotEquity.selector, address(usdt)));
-        settlement.settle(_nextMatchId(), address(usdt), address(usdt), buyer, seller, 10e6, 1e6);
+        settlement.settle(_nextMatchId(), address(usdt), address(usdt), buyer, seller, 10e6, 1e6, _deadline());
         assertEq(distributor.cashbackBalance(address(usdt), address(usdt)), 0);
     }
 
@@ -846,7 +852,7 @@ contract NiaraSettlementTest is ListingFeeHelpers {
 
         vm.prank(operator);
         vm.expectRevert(abi.encodeWithSelector(NiaraSettlement.AssetListingNotApproved.selector, address(backed)));
-        settlement.settle(_nextMatchId(), address(backed), address(usdt), buyer, seller, 1 ether, 1_000e6);
+        settlement.settle(_nextMatchId(), address(backed), address(usdt), buyer, seller, 1 ether, 1_000e6, _deadline());
     }
 
     // ── Listing gate: payment token must be an Approved Currency listing ───────────────
@@ -859,7 +865,7 @@ contract NiaraSettlementTest is ListingFeeHelpers {
         vm.expectRevert(
             abi.encodeWithSelector(NiaraSettlement.PaymentTokenNotApprovedCurrency.selector, address(unlisted))
         );
-        settlement.settle(_nextMatchId(), address(assetToken), address(unlisted), buyer, seller, 10 ether, 1_000e6);
+        settlement.settle(_nextMatchId(), address(assetToken), address(unlisted), buyer, seller, 10 ether, 1_000e6, _deadline());
     }
 
     function test_Settle_RevertsForSuspendedCurrency() public {
@@ -868,7 +874,7 @@ contract NiaraSettlementTest is ListingFeeHelpers {
 
         vm.prank(operator);
         vm.expectRevert(abi.encodeWithSelector(NiaraSettlement.PaymentTokenNotApprovedCurrency.selector, address(usdt)));
-        settlement.settle(_nextMatchId(), address(assetToken), address(usdt), buyer, seller, 10 ether, 1_000e6);
+        settlement.settle(_nextMatchId(), address(assetToken), address(usdt), buyer, seller, 10 ether, 1_000e6, _deadline());
     }
 
     function test_Settle_RevertsForDelistedCurrency() public {
@@ -877,7 +883,7 @@ contract NiaraSettlementTest is ListingFeeHelpers {
 
         vm.prank(operator);
         vm.expectRevert(abi.encodeWithSelector(NiaraSettlement.PaymentTokenNotApprovedCurrency.selector, address(usdt)));
-        settlement.settle(_nextMatchId(), address(assetToken), address(usdt), buyer, seller, 10 ether, 1_000e6);
+        settlement.settle(_nextMatchId(), address(assetToken), address(usdt), buyer, seller, 10 ether, 1_000e6, _deadline());
     }
 
     /// @notice An Approved non-Currency listing (here another Equity) is not a valid
@@ -890,7 +896,7 @@ contract NiaraSettlementTest is ListingFeeHelpers {
 
         vm.prank(operator);
         vm.expectRevert(abi.encodeWithSelector(NiaraSettlement.PaymentTokenNotApprovedCurrency.selector, address(other)));
-        settlement.settle(_nextMatchId(), address(assetToken), address(other), buyer, seller, 10 ether, 100 ether);
+        settlement.settle(_nextMatchId(), address(assetToken), address(other), buyer, seller, 10 ether, 100 ether, _deadline());
     }
 
     // ── Balance-delta check ────────────────────────────────────────────────────────────
@@ -917,7 +923,7 @@ contract NiaraSettlementTest is ListingFeeHelpers {
                 NiaraSettlement.TransferAmountMismatch.selector, address(fot), sellerProceeds, delivered
             )
         );
-        settlement.settle(_nextMatchId(), address(assetToken), address(fot), buyer, seller, 10 ether, paymentAmount);
+        settlement.settle(_nextMatchId(), address(assetToken), address(fot), buyer, seller, 10 ether, paymentAmount, _deadline());
 
         assertEq(fot.balanceOf(seller), 0);
         assertEq(assetToken.balanceOf(buyer), 0);
@@ -942,7 +948,7 @@ contract NiaraSettlementTest is ListingFeeHelpers {
         vm.expectRevert(
             abi.encodeWithSelector(NiaraSettlement.TransferAmountMismatch.selector, address(shrink), sellerProceeds, 0)
         );
-        settlement.settle(_nextMatchId(), address(assetToken), address(shrink), buyer, seller, 10 ether, paymentAmount);
+        settlement.settle(_nextMatchId(), address(assetToken), address(shrink), buyer, seller, 10 ether, paymentAmount, _deadline());
     }
 
     /// @notice With `feeBps = 0` the fee leg is skipped and a fee-on-transfer token still
@@ -960,7 +966,7 @@ contract NiaraSettlementTest is ListingFeeHelpers {
         vm.expectRevert(
             abi.encodeWithSelector(NiaraSettlement.TransferAmountMismatch.selector, address(fot), 1_000e6, 995e6)
         );
-        settlement.settle(_nextMatchId(), address(assetToken), address(fot), buyer, seller, 10 ether, 1_000e6);
+        settlement.settle(_nextMatchId(), address(assetToken), address(fot), buyer, seller, 10 ether, 1_000e6, _deadline());
     }
 
     /// @notice Fuzz: for any successful settlement, what the seller and the distributor
@@ -974,7 +980,7 @@ contract NiaraSettlementTest is ListingFeeHelpers {
         uint256 buyerBefore = usdt.balanceOf(buyer);
 
         vm.prank(operator);
-        uint256 fee = settlement.settle(_nextMatchId(), address(assetToken), address(usdt), buyer, seller, assetAmount, paymentAmount);
+        uint256 fee = settlement.settle(_nextMatchId(), address(assetToken), address(usdt), buyer, seller, assetAmount, paymentAmount, _deadline());
 
         uint256 sellerGot = usdt.balanceOf(seller) - sellerBefore;
         uint256 distributorGot = usdt.balanceOf(address(distributor)) - distributorBefore;
@@ -989,7 +995,7 @@ contract NiaraSettlementTest is ListingFeeHelpers {
     /// @notice Cashback still flows to the native issuer through the unchanged distributor.
     function test_Settle_CreditsCashbackToNativeIssuer() public {
         vm.prank(operator);
-        uint256 fee = settlement.settle(_nextMatchId(), address(assetToken), address(usdt), buyer, seller, 10 ether, 1_000e6);
+        uint256 fee = settlement.settle(_nextMatchId(), address(assetToken), address(usdt), buyer, seller, 10 ether, 1_000e6, _deadline());
 
         uint256 expectedCashback = (fee * distributor.cashbackBps()) / 10_000;
         assertGt(expectedCashback, 0);
@@ -1005,13 +1011,13 @@ contract NiaraSettlementTest is ListingFeeHelpers {
     function test_Settle_RevertsOnZeroBuyer() public {
         vm.prank(operator);
         vm.expectRevert(NiaraSettlement.ZeroAddress.selector);
-        settlement.settle(_nextMatchId(), address(assetToken), address(usdt), address(0), seller, 10 ether, 1_000e6);
+        settlement.settle(_nextMatchId(), address(assetToken), address(usdt), address(0), seller, 10 ether, 1_000e6, _deadline());
     }
 
     function test_Settle_RevertsOnZeroSeller() public {
         vm.prank(operator);
         vm.expectRevert(NiaraSettlement.ZeroAddress.selector);
-        settlement.settle(_nextMatchId(), address(assetToken), address(usdt), buyer, address(0), 10 ether, 1_000e6);
+        settlement.settle(_nextMatchId(), address(assetToken), address(usdt), buyer, address(0), 10 ether, 1_000e6, _deadline());
     }
 
     function test_ProposeSetCashbackDistributor_RevertsForZeroAddress() public {
@@ -1044,7 +1050,7 @@ contract NiaraSettlementTest is ListingFeeHelpers {
         vm.expectEmit(true, true, true, true, address(settlement));
         emit NiaraSettlement.Settled(MATCH_ID, address(assetToken), address(usdt), buyer, seller, 10 ether, 1_000e6, fee);
         vm.prank(operator);
-        settlement.settle(MATCH_ID, address(assetToken), address(usdt), buyer, seller, 10 ether, 1_000e6);
+        settlement.settle(MATCH_ID, address(assetToken), address(usdt), buyer, seller, 10 ether, 1_000e6, _deadline());
 
         assertTrue(settlement.settledMatches(MATCH_ID));
     }
@@ -1053,7 +1059,7 @@ contract NiaraSettlementTest is ListingFeeHelpers {
     /// that would cover a second settlement, and moves nothing.
     function test_Settle_RevertsOnReplayedMatchId() public {
         vm.prank(operator);
-        settlement.settle(MATCH_ID, address(assetToken), address(usdt), buyer, seller, 10 ether, 1_000e6);
+        settlement.settle(MATCH_ID, address(assetToken), address(usdt), buyer, seller, 10 ether, 1_000e6, _deadline());
 
         uint256 buyerAsset = assetToken.balanceOf(buyer);
         uint256 sellerUsdt = usdt.balanceOf(seller);
@@ -1061,7 +1067,7 @@ contract NiaraSettlementTest is ListingFeeHelpers {
 
         vm.prank(operator);
         vm.expectRevert(abi.encodeWithSelector(NiaraSettlement.MatchAlreadySettled.selector, MATCH_ID));
-        settlement.settle(MATCH_ID, address(assetToken), address(usdt), buyer, seller, 10 ether, 1_000e6);
+        settlement.settle(MATCH_ID, address(assetToken), address(usdt), buyer, seller, 10 ether, 1_000e6, _deadline());
 
         assertEq(assetToken.balanceOf(buyer), buyerAsset);
         assertEq(usdt.balanceOf(seller), sellerUsdt);
@@ -1071,7 +1077,7 @@ contract NiaraSettlementTest is ListingFeeHelpers {
     /// @notice The guard is on the id alone: different terms or parties cannot reuse it.
     function test_Settle_ReplayRevertsWithDifferentTerms() public {
         vm.prank(operator);
-        settlement.settle(MATCH_ID, address(assetToken), address(usdt), buyer, seller, 10 ether, 1_000e6);
+        settlement.settle(MATCH_ID, address(assetToken), address(usdt), buyer, seller, 10 ether, 1_000e6, _deadline());
 
         usdt.mint(seller, 1_000e6);
         vm.prank(seller);
@@ -1081,7 +1087,7 @@ contract NiaraSettlementTest is ListingFeeHelpers {
 
         vm.prank(operator);
         vm.expectRevert(abi.encodeWithSelector(NiaraSettlement.MatchAlreadySettled.selector, MATCH_ID));
-        settlement.settle(MATCH_ID, address(assetToken), address(usdt), seller, buyer, 1 ether, 50e6);
+        settlement.settle(MATCH_ID, address(assetToken), address(usdt), seller, buyer, 1 ether, 50e6, _deadline());
     }
 
     /// @notice A settlement that reverts does not consume its match id: once the cause is
@@ -1091,22 +1097,22 @@ contract NiaraSettlementTest is ListingFeeHelpers {
         registry.pause();
         vm.prank(operator);
         vm.expectRevert(Pausable.EnforcedPause.selector);
-        settlement.settle(MATCH_ID, address(assetToken), address(usdt), buyer, seller, 10 ether, 1_000e6);
+        settlement.settle(MATCH_ID, address(assetToken), address(usdt), buyer, seller, 10 ether, 1_000e6, _deadline());
         assertFalse(settlement.settledMatches(MATCH_ID));
 
         vm.prank(admin);
         registry.unpause();
         vm.prank(operator);
-        settlement.settle(MATCH_ID, address(assetToken), address(usdt), buyer, seller, 10 ether, 1_000e6);
+        settlement.settle(MATCH_ID, address(assetToken), address(usdt), buyer, seller, 10 ether, 1_000e6, _deadline());
         assertTrue(settlement.settledMatches(MATCH_ID));
     }
 
     function test_Settle_DistinctMatchIdsSettleIndependently() public {
         bytes16 otherId = bytes16(keccak256("match-0002"));
         vm.prank(operator);
-        settlement.settle(MATCH_ID, address(assetToken), address(usdt), buyer, seller, 10 ether, 1_000e6);
+        settlement.settle(MATCH_ID, address(assetToken), address(usdt), buyer, seller, 10 ether, 1_000e6, _deadline());
         vm.prank(operator);
-        settlement.settle(otherId, address(assetToken), address(usdt), buyer, seller, 10 ether, 1_000e6);
+        settlement.settle(otherId, address(assetToken), address(usdt), buyer, seller, 10 ether, 1_000e6, _deadline());
 
         assertTrue(settlement.settledMatches(MATCH_ID));
         assertTrue(settlement.settledMatches(otherId));
@@ -1118,7 +1124,7 @@ contract NiaraSettlementTest is ListingFeeHelpers {
     function test_Settle_RevertsForZeroMatchId() public {
         vm.prank(operator);
         vm.expectRevert(NiaraSettlement.ZeroMatchId.selector);
-        settlement.settle(bytes16(0), address(assetToken), address(usdt), buyer, seller, 10 ether, 1_000e6);
+        settlement.settle(bytes16(0), address(assetToken), address(usdt), buyer, seller, 10 ether, 1_000e6, _deadline());
 
         assertFalse(settlement.settledMatches(bytes16(0)));
         assertEq(assetToken.balanceOf(buyer), 0);
@@ -1130,7 +1136,7 @@ contract NiaraSettlementTest is ListingFeeHelpers {
     function test_Settle_SmallestNonZeroMatchIdSettles() public {
         bytes16 one = bytes16(uint128(1));
         vm.prank(operator);
-        settlement.settle(one, address(assetToken), address(usdt), buyer, seller, 10 ether, 1_000e6);
+        settlement.settle(one, address(assetToken), address(usdt), buyer, seller, 10 ether, 1_000e6, _deadline());
         assertTrue(settlement.settledMatches(one));
     }
 
@@ -1149,10 +1155,157 @@ contract NiaraSettlementTest is ListingFeeHelpers {
         );
 
         vm.prank(operator);
-        settlement.settle(MATCH_ID, address(assetToken), address(evilPayment), buyer, seller, 10 ether, 1_000e6);
+        settlement.settle(MATCH_ID, address(assetToken), address(evilPayment), buyer, seller, 10 ether, 1_000e6, _deadline());
 
         assertTrue(evilPayment.reentered());
         assertTrue(evilPayment.reentrantSucceeded());
         assertTrue(abi.decode(evilPayment.reentrantReturnData(), (bool)));
+    }
+
+    // ── Settlement deadline (spec §2: a match never settles after its expiry) ─────────
+
+    /// @dev Asserts the operator's settlement of `MATCH_ID` (10 shares for 1,000 USDT) reverts
+    /// with `reason` and leaves no trace: not marked settled, nothing moved.
+    function _assertSettleRevertsUntouched(uint64 deadline, bytes memory reason) internal {
+        uint256 sellerAsset = assetToken.balanceOf(seller);
+        uint256 buyerUsdt = usdt.balanceOf(buyer);
+        vm.prank(operator);
+        vm.expectRevert(reason);
+        settlement.settle(MATCH_ID, address(assetToken), address(usdt), buyer, seller, 10 ether, 1_000e6, deadline);
+        assertFalse(settlement.settledMatches(MATCH_ID));
+        assertEq(assetToken.balanceOf(seller), sellerAsset);
+        assertEq(usdt.balanceOf(buyer), buyerUsdt);
+        assertEq(usdt.balanceOf(address(distributor)), 0);
+    }
+
+    /// @notice The deadline is inclusive: a settlement mined in the deadline's own second
+    /// settles.
+    function test_Settle_SettlesAtExactlyTheDeadline() public {
+        uint64 deadline = uint64(block.timestamp + 10 minutes);
+        vm.warp(deadline);
+
+        vm.prank(operator);
+        settlement.settle(MATCH_ID, address(assetToken), address(usdt), buyer, seller, 10 ether, 1_000e6, deadline);
+
+        assertTrue(settlement.settledMatches(MATCH_ID));
+        assertEq(assetToken.balanceOf(buyer), 10 ether);
+    }
+
+    /// @notice One second after the deadline the same settlement reverts `SettlementExpired`
+    /// (match id, deadline, block timestamp), is not marked settled and moves nothing.
+    function test_Settle_RevertsOneSecondAfterTheDeadline() public {
+        uint64 deadline = uint64(block.timestamp + 10 minutes);
+        vm.warp(uint256(deadline) + 1);
+
+        _assertSettleRevertsUntouched(
+            deadline,
+            abi.encodeWithSelector(NiaraSettlement.SettlementExpired.selector, MATCH_ID, deadline, uint256(deadline) + 1)
+        );
+    }
+
+    /// @notice A pending settlement mined long after its match expired cannot settle.
+    function test_Settle_RevertsLongAfterTheDeadline() public {
+        uint64 deadline = uint64(block.timestamp + 10 minutes);
+        vm.warp(uint256(deadline) + 30 days);
+
+        _assertSettleRevertsUntouched(
+            deadline,
+            abi.encodeWithSelector(
+                NiaraSettlement.SettlementExpired.selector, MATCH_ID, deadline, uint256(deadline) + 30 days
+            )
+        );
+    }
+
+    /// @notice A zero deadline is what an unset deadline looks like: rejected as `ZeroDeadline`,
+    /// not reported as an expiry.
+    function test_Settle_RevertsForZeroDeadline() public {
+        _assertSettleRevertsUntouched(0, abi.encodeWithSelector(NiaraSettlement.ZeroDeadline.selector));
+    }
+
+    /// @notice The zero check does not depend on the clock: at block timestamp 0, where
+    /// `block.timestamp > deadline` would not catch it, a zero deadline is still refused.
+    function test_Settle_RevertsForZeroDeadlineEvenAtTimestampZero() public {
+        vm.warp(0);
+        _assertSettleRevertsUntouched(0, abi.encodeWithSelector(NiaraSettlement.ZeroDeadline.selector));
+    }
+
+    /// @notice The match-id checks come first: a zero id with a zero deadline reports
+    /// `ZeroMatchId`.
+    function test_Settle_ZeroMatchIdIsCheckedBeforeTheDeadline() public {
+        vm.prank(operator);
+        vm.expectRevert(NiaraSettlement.ZeroMatchId.selector);
+        settlement.settle(bytes16(0), address(assetToken), address(usdt), buyer, seller, 10 ether, 1_000e6, 0);
+    }
+
+    /// @notice The replay guard comes before the deadline: replaying a match that already
+    /// settled reports `MatchAlreadySettled` even once its deadline has passed, so the engine
+    /// reads it as settled, not as expired.
+    function test_Settle_ReplayAfterTheDeadlineStillReportsAlreadySettled() public {
+        uint64 deadline = uint64(block.timestamp + 10 minutes);
+        vm.prank(operator);
+        settlement.settle(MATCH_ID, address(assetToken), address(usdt), buyer, seller, 10 ether, 1_000e6, deadline);
+
+        vm.warp(uint256(deadline) + 1);
+        vm.prank(operator);
+        vm.expectRevert(abi.encodeWithSelector(NiaraSettlement.MatchAlreadySettled.selector, MATCH_ID));
+        settlement.settle(MATCH_ID, address(assetToken), address(usdt), buyer, seller, 10 ether, 1_000e6, deadline);
+    }
+
+    /// @notice The deadline is checked before every external call of the body: an expired
+    /// match never reads a listing nor calls a token, so it reverts `SettlementExpired` even
+    /// for an unlisted asset (the listing gate is never reached).
+    function test_Settle_ExpiredMatchMakesNoExternalCall() public {
+        uint64 deadline = uint64(block.timestamp);
+        vm.warp(uint256(deadline) + 1);
+        address unlisted = makeAddr("unlistedAsset");
+
+        vm.expectCall(address(registry), abi.encodeWithSelector(registry.getListing.selector), 0);
+        vm.expectCall(address(assetToken), abi.encodeWithSelector(assetToken.transferFrom.selector), 0);
+        vm.expectCall(address(usdt), abi.encodeWithSelector(usdt.transferFrom.selector), 0);
+        vm.prank(operator);
+        vm.expectRevert(
+            abi.encodeWithSelector(NiaraSettlement.SettlementExpired.selector, MATCH_ID, deadline, uint256(deadline) + 1)
+        );
+        settlement.settle(MATCH_ID, unlisted, address(usdt), buyer, seller, 10 ether, 1_000e6, deadline);
+    }
+
+    /// @notice Fuzz over deadlines and block timestamps: zero is always `ZeroDeadline`; any
+    /// other deadline settles while `block.timestamp <= deadline` and reverts
+    /// `SettlementExpired` from the next second on, moving nothing.
+    function testFuzz_Settle_DeadlineAgainstBlockTimestamp(uint64 deadline, uint64 timestamp) public {
+        vm.warp(timestamp);
+
+        if (deadline == 0) {
+            _assertSettleRevertsUntouched(0, abi.encodeWithSelector(NiaraSettlement.ZeroDeadline.selector));
+        } else if (timestamp > deadline) {
+            _assertSettleRevertsUntouched(
+                deadline,
+                abi.encodeWithSelector(NiaraSettlement.SettlementExpired.selector, MATCH_ID, deadline, uint256(timestamp))
+            );
+        } else {
+            vm.prank(operator);
+            settlement.settle(MATCH_ID, address(assetToken), address(usdt), buyer, seller, 10 ether, 1_000e6, deadline);
+            assertTrue(settlement.settledMatches(MATCH_ID));
+            assertEq(assetToken.balanceOf(buyer), 10 ether);
+        }
+    }
+
+    /// @notice Fuzz around the boundary: for any non-zero deadline, the deadline's own second
+    /// settles and the following second reverts.
+    function testFuzz_Settle_DeadlineBoundaryIsInclusive(uint64 deadline) public {
+        deadline = uint64(bound(deadline, 1, type(uint64).max - 1));
+        uint256 snapshot = vm.snapshotState();
+
+        vm.warp(uint256(deadline) + 1);
+        _assertSettleRevertsUntouched(
+            deadline,
+            abi.encodeWithSelector(NiaraSettlement.SettlementExpired.selector, MATCH_ID, deadline, uint256(deadline) + 1)
+        );
+
+        vm.revertToState(snapshot);
+        vm.warp(deadline);
+        vm.prank(operator);
+        settlement.settle(MATCH_ID, address(assetToken), address(usdt), buyer, seller, 10 ether, 1_000e6, deadline);
+        assertTrue(settlement.settledMatches(MATCH_ID));
     }
 }
