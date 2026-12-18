@@ -795,6 +795,116 @@ its per-transaction gas cap is below what ListingRegistry and P2PEscrow need to 
 "Network quirks"), so it waits for a contract split before mainnet. None of this code
 has been audited, and the two mock tokens have no value.
 
+### PLANNED: addresses and broadcast commands (nothing broadcast)
+
+**Everything in this subsection is PLANNED. None of it is deployed.** The addresses come
+from simulations of 2026-12-18. Each one holds only while the deployer's nonce is the one
+shown, and the script prints the real address when it runs. Each step on each chain needs
+an explicit request, and the user runs every `--broadcast` by hand.
+
+| Chain | Plan | Deployer nonce | PLANNED contract | PLANNED address |
+|---|---|---|---|---|
+| Base Sepolia (84532) | NiaraSettlement redeploy | 22 | NiaraSettlement | `0xfDEF67ED2B3b0B30e16dB4834a7Ff74eB0C5c8dE` |
+| | | 23 | P2PEscrow | `0x003134CA646a56885D903bccf60036D7278d51d7` |
+| Robinhood Chain testnet (46630) | NiaraSettlement redeploy | 22 | NiaraSettlement | `0xfDEF67ED2B3b0B30e16dB4834a7Ff74eB0C5c8dE` |
+| | | 23 | P2PEscrow | `0x003134CA646a56885D903bccf60036D7278d51d7` |
+| Tempo testnet (42431) | NiaraSettlement redeploy | 16 | NiaraSettlement | `0x1cdc41ce1b19cB2dabD07d1e413AC5736782c33F` |
+| | | 17 | P2PEscrow | `0x3F1C65FDd5e5Ac347C097A1464B9e29F7bf91ad5` |
+| HyperEVM testnet (998) | full v1 deployment | 1 | Mock USDT | `0x262422490d3829556aFFAC970B9B2B7D093d500B` |
+| | | 2 | Mock BRL | `0x883081A2f4D1860aa92f03Cb3FE0f0aDcEc0C58f` |
+| | | 3 | ListingRegistry | `0x4b10fF1a44Aca4118F75b1f326cC2EE46b73ADD4` |
+| | | (3) | AssetTokenFactory | `0x2C95957803a24c7aa177a323Ce605bC27eb3834b` |
+| | | 4 | CashbackDistributor | `0x14C6F9DeD6C97F67149B4305c57331F9d3820B6F` |
+| | | 5 | NiaraSettlement | `0xd4b7c1b5DE8AccAf78efFF467e5a33e82B6cE361` |
+| | | 6 | P2PEscrow | `0xEDdFc43FE0aB66af60935467dBD8fA4b232663EA` |
+| | demo (factory nonces 1, 2) | | tEQTY, tBOND | `0xdD9784a2c9118c90eC43F1d908E922a454B20C51`, `0x9bC96eA2FC8C255E37B04aC45EE1DFCD9901D938` |
+
+On HyperEVM these addresses belong to different contracts than on the other chains (see
+"HyperEVM testnet: full deployment plan").
+
+The commands are for PowerShell on Windows, where the Foundry keystores are, run from the
+repository root. Each chain's block starts with its chain id. If any check prints something
+else, stop.
+
+`forge --version` says which flags apply: Windows has forge 1.7.1 today; tests and
+simulations use forge 1.11.0 ("Toolchain"). A dry run (no `--broadcast`) always comes before
+its broadcast. Never pass `--tempo.nonce-key`.
+
+**Base Sepolia:** the steps in "Redeploying NiaraSettlement", "Steps".
+
+**Robinhood Chain testnet (46630), NiaraSettlement redeploy.** The same commands with forge
+1.7.1 and 1.11.0. Before phase 2, stop the engine's robinhood-testnet worker, and make sure
+no match is pending or settling.
+
+```powershell
+cast chain-id --rpc-url robinhood_testnet                                            # must print 46630
+cast nonce 0x7667C862d1586D3D15298d38a7a8FBD7afC214c3 --rpc-url robinhood_testnet    # 22: the planned addresses hold
+cast balance --ether 0x7667C862d1586D3D15298d38a7a8FBD7afC214c3 --rpc-url robinhood_testnet   # 0.00537 on 2026-12-18; phase 1 needs 0.00024
+forge script script/RedeploySettlement.s.sol --sig "run(uint256)" 46630 --rpc-url robinhood_testnet --account niara-evm-deployer --gas-estimate-multiplier 200
+forge script script/RedeploySettlement.s.sol --sig "run(uint256)" 46630 --rpc-url robinhood_testnet --account niara-evm-deployer --gas-estimate-multiplier 200 --broadcast --slow
+# Copy the two REDEPLOYED_*_46630 lines it prints into .env. Wait until the timestamp it prints.
+forge script script/RedeploySettlement.s.sol --sig "executeRedeploy(uint256)" 46630 --rpc-url robinhood_testnet --account niara-evm-deployer --gas-estimate-multiplier 200
+forge script script/RedeploySettlement.s.sol --sig "executeRedeploy(uint256)" 46630 --rpc-url robinhood_testnet --account niara-evm-deployer --gas-estimate-multiplier 200 --broadcast --slow
+forge script script/RedeploySettlement.s.sol --sig "verify(uint256)" 46630 --rpc-url robinhood_testnet
+# Move the two addresses into DEPLOYED_SETTLEMENT_ADDRESS_46630 / DEPLOYED_ESCROW_ADDRESS_46630 and empty the REDEPLOYED_ lines.
+forge script script/Deploy.s.sol --sig "verify()" --rpc-url robinhood_testnet
+```
+
+**Tempo testnet (42431), NiaraSettlement redeploy.** Fees are in pathUSD, and the
+multiplier for phase 1 depends on the forge version. The local `.env` sets
+`GAS_ESTIMATE_MULTIPLIER_42431=200`; a value set in the session overrides it. Before phase
+2, stop the engine's tempo-testnet worker.
+
+```powershell
+cast chain-id --rpc-url tempo_testnet                                                # must print 42431
+cast nonce 0x7667C862d1586D3D15298d38a7a8FBD7afC214c3 --rpc-url tempo_testnet        # 16: the planned addresses hold
+cast call 0x20C0000000000000000000000000000000000000 "balanceOf(address)(uint256)" 0x7667C862d1586D3D15298d38a7a8FBD7afC214c3 --rpc-url tempo_testnet   # pathUSD, 6 decimals
+# Phase 1. forge 1.7.1: 700, as below. forge 1.11.0: put 200 in both places instead.
+$env:GAS_ESTIMATE_MULTIPLIER_42431 = "700"
+forge script script/RedeploySettlement.s.sol --sig "run(uint256)" 42431 --rpc-url tempo_testnet --account niara-evm-deployer --gas-estimate-multiplier 700
+forge script script/RedeploySettlement.s.sol --sig "run(uint256)" 42431 --rpc-url tempo_testnet --account niara-evm-deployer --gas-estimate-multiplier 700 --broadcast --slow
+# Copy the two REDEPLOYED_*_42431 lines into .env. Wait until the timestamp it prints.
+# Phase 2, 200 with either version. In the dry run every executeGrantRole needs a limit of at least 300,000.
+$env:GAS_ESTIMATE_MULTIPLIER_42431 = "200"
+forge script script/RedeploySettlement.s.sol --sig "executeRedeploy(uint256)" 42431 --rpc-url tempo_testnet --account niara-evm-deployer --gas-estimate-multiplier 200
+forge script script/RedeploySettlement.s.sol --sig "executeRedeploy(uint256)" 42431 --rpc-url tempo_testnet --account niara-evm-deployer --gas-estimate-multiplier 200 --broadcast --slow
+forge script script/RedeploySettlement.s.sol --sig "verify(uint256)" 42431 --rpc-url tempo_testnet
+# Move the two addresses into DEPLOYED_SETTLEMENT_ADDRESS_42431 / DEPLOYED_ESCROW_ADDRESS_42431 and empty the REDEPLOYED_ lines.
+forge script script/Deploy.s.sol --sig "verify()" --rpc-url tempo_testnet
+```
+
+**HyperEVM testnet (998), full v1 deployment.** Read "HyperEVM testnet: full deployment
+plan" first. With forge 1.11.0, add `--disable-block-gas-limit` to both phase 1 commands;
+forge 1.7.1 needs nothing extra. The multiplier is forge's default, 130.
+
+```powershell
+cast chain-id --rpc-url hyperevm_testnet                                             # must print 998
+cast nonce 0x7667C862d1586D3D15298d38a7a8FBD7afC214c3 --rpc-url hyperevm_testnet     # 1: the planned addresses hold
+cast balance --ether 0x7667C862d1586D3D15298d38a7a8FBD7afC214c3 --rpc-url hyperevm_testnet   # 0.0081978 on 2026-12-18
+Invoke-RestMethod -Method Post -Uri https://api.hyperliquid-testnet.xyz/info -ContentType 'application/json' -Body '{"type":"userRole","user":"0x7667C862d1586D3D15298d38a7a8FBD7afC214c3"}'   # must be "user", "missing" today
+# Big blocks on: steps 1 to 4 of "HyperEVM big blocks" ("Network quirks"), then:
+cast rpc eth_usingBigBlocks 0x7667C862d1586D3D15298d38a7a8FBD7afC214c3 --rpc-url hyperevm_testnet   # must print true
+forge script script/Deploy.s.sol --rpc-url hyperevm_testnet --account niara-evm-deployer
+forge script script/Deploy.s.sol --rpc-url hyperevm_testnet --account niara-evm-deployer --broadcast
+# Copy the three DEPLOYED_*_998 lines it prints into .env. Then big blocks off:
+forge script script/hyperevm/BigBlocks.s.sol --sig "runDisable()"
+# ...steps 2 to 4 of "HyperEVM big blocks" again; eth_usingBigBlocks must print false.
+# The listing authority signs in phase 2 and holds 0 HYPE: it needs at least 0.0000572.
+cast send 0x488dA5CDD3cB6A32C37c3d310a252520da493FAa --value 0.0001ether --rpc-url hyperevm_testnet --account niara-evm-deployer
+# Wait until the timestamp phase 1 printed.
+forge script script/Deploy.s.sol --sig "executeWiring()" --rpc-url hyperevm_testnet --account niara-evm-deployer --account niara-evm-listing
+forge script script/Deploy.s.sol --sig "executeWiring()" --rpc-url hyperevm_testnet --account niara-evm-deployer --account niara-evm-listing --broadcast
+forge script script/Deploy.s.sol --sig "verify()" --rpc-url hyperevm_testnet
+# Demo: tops up the five wallets to DEMO_GAS_FUNDING_WEI_998, then lists tEQTY and tBOND and runs the three flows.
+forge script script/Demo.s.sol --rpc-url hyperevm_testnet
+forge script script/Demo.s.sol --rpc-url hyperevm_testnet --broadcast --account niara-evm-deployer --account niara-evm-listing --account niara-evm-operator --account niara-evm-issuer --account niara-evm-investor-a --account niara-evm-investor-b
+```
+
+After each chain, the engine and database changes are in "Redeploying NiaraSettlement",
+"Consequences", and for HyperEVM in "What the engine needs on 998". The records of what was
+actually sent go below, under the chain's own heading, only once the chain has broadcast and
+been verified.
+
 ### Build provenance
 
 The commit each deployed contract was built from, checked on 2026-12-18. The evidence is
