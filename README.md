@@ -1244,6 +1244,205 @@ Sepolia and Robinhood Chain.
   80 − cashback 15); no cashback left unwithdrawn.
 - P2PEscrow `totalEscrowed` is 0 for mock USDT, mock BRL and the bond.
 
+## Redeploying NiaraSettlement (settlement deadline)
+
+The settlement deadline (commit `1f433db`) changes `settle`'s ABI, and NiaraSettlement is
+not upgradeable: the contracts deployed on 2026-11-16 keep the old `settle`, with no
+deadline. Replacing it takes a new NiaraSettlement and, because `P2PEscrow.settlement` is
+immutable, a new P2PEscrow. `script/RedeploySettlement.s.sol` deploys both on the same
+ListingRegistry, CashbackDistributor and fee token, and retires the old pair. Two settlement
+contracts are never live at once.
+
+**Status (2026-12-18): Base Sepolia is planned and simulated; nothing has been broadcast.**
+Robinhood Chain testnet and Tempo testnet stay on the old pair for now. Each needs its own
+explicit request (on Tempo, read "Tempo fees" first). Until they move, the current
+`script/Demo.s.sol` cannot run its equity flow there: it calls the new `settle`, which the
+old contract does not have.
+
+### Where NiaraSettlement is deployed, and what points at it
+
+| Chain | NiaraSettlement | P2PEscrow | `settle` takes a deadline |
+|---|---|---|---|
+| Base Sepolia (84532) | `0x14C6F9DeD6C97F67149B4305c57331F9d3820B6F` | `0xd4b7c1b5DE8AccAf78efFF467e5a33e82B6cE361` | no: redeploy planned below |
+| Robinhood Chain testnet (46630) | the same address | the same address | no |
+| Tempo testnet (42431) | the same address | the same address | no |
+| HyperEVM testnet (998) | none | none | |
+| Ethereum Sepolia (July 2026) | `0xd7DE…D178`, backed model, not v1 | none | not touched |
+
+On each v1 chain these point at the NiaraSettlement:
+- the CashbackDistributor, through `SETTLEMENT_ROLE` (recording fees). The P2PEscrow holds
+  `ESCROW_ROLE` there.
+- the P2PEscrow, through `settlement` (immutable): its source for the fee, the fee token and
+  the distributor.
+- the ListingRegistry, through `settlement` (a timelocked link): the fee token and
+  distributor of listing fees.
+- the contract's own roles: `SETTLEMENT_OPERATOR_ROLE` (the engine's operator,
+  `0x59ff48062E4BfAb0F0DD94377b0C6f8203f078f3`) and `DEFAULT_ADMIN_ROLE` (the deployer).
+- off-chain: the engine (`config/evm-testnets.json`, `public.chains.settlement_program` and
+  its vendored ABI) and the `DEPLOYED_*_<chainid>` lines of the local `.env`.
+
+### What the script does
+
+**Phase 1, `run(uint256 chainId)`:** deploys the new NiaraSettlement and P2PEscrow (the same
+fee, fee token, registry, distributor and timelock delays as the old pair) and proposes eight
+actions. Four wire the new pair: `SETTLEMENT_ROLE` and `ESCROW_ROLE` on the distributor,
+`SETTLEMENT_OPERATOR_ROLE` to the operator, and the registry link. Four retire the old pair:
+revoking those two distributor roles, the operator's role and the deployer's admin role on
+the old NiaraSettlement. Nothing changes yet: the old pair keeps trading during the
+timelock.
+
+**Phase 2, `executeRedeploy(uint256 chainId)`:** after the timelock, executes them in a fixed
+order:
+1. The old pair's three trading roles are revoked, the operator's first.
+2. The new pair's three roles are granted and the registry link moves.
+3. The new wiring is checked.
+4. Last and irreversibly, the deployer gives up its admin role on the old NiaraSettlement.
+
+Nobody can then ever grant a role on the old contract again. A second run skips what is
+done.
+
+**`verify(uint256 chainId)`:** read-only check of the result.
+
+Every entry point takes the chain id and reverts `WrongChain` on any other.
+`script/RedeploySettlementRehearsal.s.sol` runs both phases in one dry run with a simulated
+clock jump. It refuses to run in a broadcast.
+
+Why the old contract cannot come back: once its distributor role is revoked, every
+`settle` reverts. A settlement always charges a fee (50 bps rounded up, never zero), and
+recording it needs that role. With no admin left, the fee can never be set to zero either.
+This holds even for an operator the script does not know about.
+
+What stays with the old pair:
+- The old P2PEscrow keeps its admin and treasury, so stray tokens can still be swept.
+- Its `cancelDeal` and `expireDeal` read nothing the migration changes, so every deposit
+  there can always be refunded. Its `acceptDeal` reverts once `ESCROW_ROLE` is gone.
+- Its `openDeal` cannot be switched off, so a deal opened there after the migration can only
+  be refunded.
+- On 2026-12-18 it escrows nothing: `totalEscrowed` and the balance are 0 for mock USDT,
+  mock BRL, tEQTY and tBOND.
+
+The 18 transactions of the rehearsal against Base Sepolia (2026-12-18), all from the
+deployer, chain id 84532:
+
+| # | Nonce | Contract | Call |
+|---|---|---|---|
+| 1 | 22 | new NiaraSettlement | create (deployer, distributor, registry, mock USDT, 3600) |
+| 2 | 23 | new P2PEscrow | create (deployer, new NiaraSettlement, registry, 3600) |
+| 3 | 24 | CashbackDistributor | `proposeGrantRole(SETTLEMENT_ROLE, new NiaraSettlement)` |
+| 4 | 25 | CashbackDistributor | `proposeGrantRole(ESCROW_ROLE, new P2PEscrow)` |
+| 5 | 26 | new NiaraSettlement | `proposeGrantRole(SETTLEMENT_OPERATOR_ROLE, operator)` |
+| 6 | 27 | ListingRegistry | `proposeSetSettlement(new NiaraSettlement)` |
+| 7 | 28 | CashbackDistributor | `proposeRevokeRole(SETTLEMENT_ROLE, old NiaraSettlement)` |
+| 8 | 29 | CashbackDistributor | `proposeRevokeRole(ESCROW_ROLE, old P2PEscrow)` |
+| 9 | 30 | old NiaraSettlement | `proposeRevokeRole(SETTLEMENT_OPERATOR_ROLE, operator)` |
+| 10 | 31 | old NiaraSettlement | `proposeRevokeRole(DEFAULT_ADMIN_ROLE, deployer)` |
+| 11 | 32 | old NiaraSettlement | `executeRevokeRole(SETTLEMENT_OPERATOR_ROLE, operator)` |
+| 12 | 33 | CashbackDistributor | `executeRevokeRole(SETTLEMENT_ROLE, old NiaraSettlement)` |
+| 13 | 34 | CashbackDistributor | `executeRevokeRole(ESCROW_ROLE, old P2PEscrow)` |
+| 14 | 35 | CashbackDistributor | `executeGrantRole(SETTLEMENT_ROLE, new NiaraSettlement)` |
+| 15 | 36 | CashbackDistributor | `executeGrantRole(ESCROW_ROLE, new P2PEscrow)` |
+| 16 | 37 | new NiaraSettlement | `executeGrantRole(SETTLEMENT_OPERATOR_ROLE, operator)` |
+| 17 | 38 | ListingRegistry | `executeSetSettlement(new NiaraSettlement)` |
+| 18 | 39 | old NiaraSettlement | `executeRevokeRole(DEFAULT_ADMIN_ROLE, deployer)` |
+
+### Simulation (2026-12-18, nothing broadcast)
+
+- **Phase 1 dry run** (`--sig "run(uint256)" 84532 --rpc-url base_sepolia`, no
+  `--broadcast`): chain 84532, transactions 1 to 10 above. Their gas limits add up to
+  6,632,843 at the default 130% multiplier, which is 0.0000730 test ETH at 0.011 gwei. The
+  deployer holds 0.00294 test ETH. The preflight budget is `PHASE1_DEPLOYER_GAS` = 6,000,000
+  of forge's own estimate.
+- **Rehearsal of both phases:** all 18 transactions. `verifyMigration` passes and no execute
+  is left.
+- **Fork test** (`test/fork/RedeploySettlementBaseSepolia.t.sol`, `--fork-url base_sepolia`,
+  block 73388819): both phases on the real state, then:
+  - the old NiaraSettlement rejects the operator and has no admin left;
+  - the new one settles 1 tEQTY for 25 mock USDT (fee 0.125) with a deadline, emits the
+    `Settled` event the engine already filters, and refuses an expired match;
+  - a tBOND deal executes on the new escrow;
+  - a deal opened in the old escrow can only be cancelled.
+
+  The test is skipped unless the fork is Base Sepolia, so a plain `forge test` never reaches
+  the network.
+- **Predicted addresses**, valid only while the deployer's nonce is still 22:
+  NiaraSettlement `0xfDEF67ED2B3b0B30e16dB4834a7Ff74eB0C5c8dE`, P2PEscrow
+  `0x003134CA646a56885D903bccf60036D7278d51d7`. Phase 1 prints the real ones.
+
+### Steps (run by hand, one at a time)
+
+Before phase 2, stop the engine's base-sepolia worker. Make sure no base-sepolia match is
+pending or settling: the new contract's replay guard starts empty.
+
+```bash
+cast chain-id --rpc-url base_sepolia                                            # must print 84532
+cast nonce 0x7667C862d1586D3D15298d38a7a8FBD7afC214c3 --rpc-url base_sepolia    # 22: the predicted addresses hold
+```
+
+Phase 1, dry run first, then broadcast:
+
+```bash
+forge script script/RedeploySettlement.s.sol --sig "run(uint256)" 84532 --rpc-url base_sepolia --account niara-evm-deployer
+forge script script/RedeploySettlement.s.sol --sig "run(uint256)" 84532 --rpc-url base_sepolia --account niara-evm-deployer --broadcast --slow
+```
+
+`--slow` makes forge send each transaction only after the previous one is confirmed and
+succeeded. Without it forge sends them back to back, so if a step failed on-chain, the
+irreversible revocation of the old admin could already be on its way. Copy the two
+`REDEPLOYED_*_84532` lines it prints into `.env`. Wait until the timestamp it
+prints (one hour), then run phase 2, dry run first:
+
+```bash
+forge script script/RedeploySettlement.s.sol --sig "executeRedeploy(uint256)" 84532 --rpc-url base_sepolia --account niara-evm-deployer
+forge script script/RedeploySettlement.s.sol --sig "executeRedeploy(uint256)" 84532 --rpc-url base_sepolia --account niara-evm-deployer --broadcast --slow
+forge script script/RedeploySettlement.s.sol --sig "verify(uint256)" 84532 --rpc-url base_sepolia
+```
+
+Then move the two addresses into `DEPLOYED_SETTLEMENT_ADDRESS_84532` and
+`DEPLOYED_ESCROW_ADDRESS_84532`, empty the `REDEPLOYED_` lines, and check the whole
+deployment with `forge script script/Deploy.s.sol --sig "verify()" --rpc-url base_sepolia`.
+
+Source verification on Basescan is optional and separate. Use the addresses phase 1
+printed:
+
+```bash
+forge verify-contract <new NiaraSettlement> src/NiaraSettlement.sol:NiaraSettlement --chain 84532 --watch \
+  --constructor-args $(cast abi-encode "constructor(address,address,address,address,uint256)" \
+  0x7667C862d1586D3D15298d38a7a8FBD7afC214c3 0x4b10fF1a44Aca4118F75b1f326cC2EE46b73ADD4 \
+  0x883081A2f4D1860aa92f03Cb3FE0f0aDcEc0C58f 0x4ED579b02B53d050624c0F04Fb1F4D9b1d347457 3600)
+forge verify-contract <new P2PEscrow> src/P2PEscrow.sol:P2PEscrow --chain 84532 --watch \
+  --constructor-args $(cast abi-encode "constructor(address,address,address,uint256)" \
+  0x7667C862d1586D3D15298d38a7a8FBD7afC214c3 <new NiaraSettlement> 0x883081A2f4D1860aa92f03Cb3FE0f0aDcEc0C58f 3600)
+```
+
+### Consequences
+
+- **Allowances are per spender**, so every trader approves the new contracts:
+  - order book: sellers approve the equity (tEQTY) and buyers approve mock USDT to the new
+    NiaraSettlement;
+  - P2P: each party approves its leg (tBOND, mock USDT or mock BRL) to the new P2PEscrow.
+
+  The engine's base-sepolia wallets are investor B (`0xEda1…9E06`, seller, tEQTY) and
+  investor A (`0x20fF…AE85`, buyer, mock USDT). On 2026-12-18 none of the six demo wallets
+  had any allowance left to the old pair on those four tokens, so there is nothing to revoke.
+- **Engine:**
+  - the new NiaraSettlement address;
+  - the vendored ABI rebuilt from this commit: `settle` gains `uint64 deadline` and its
+    selector changes from `0x42c4c017` to `0x332ce398`;
+  - two new errors to map: `ZeroDeadline()` (`0xf728a305`) and
+    `SettlementExpired(bytes16,uint64,uint256)` (`0x73e78319`);
+  - the deadline is `expiresAt - 1`: the contract's deadline is inclusive and the spec's
+    `expiresAt` is exclusive;
+  - `Settled` is unchanged (topic0 `0x78158ae8…8fae4d`);
+  - settlement logs start at the new contract's deployment block. The registry did not
+    move, so the listing sync's `fromBlock` stays as it is.
+- **Database:** once phase 2 is verified, `public.chains.settlement_program` for
+  `base-sepolia` becomes the new NiaraSettlement. The engine's listing sync writes it from
+  `config/evm-testnets.json`, or directly:
+  `update public.chains set settlement_program = '<new NiaraSettlement>' where id = 'base-sepolia';`
+  `quote_asset` (mock USDT) does not change.
+- **This README:** once broadcast, the new addresses, transactions and their build
+  provenance go under "v1 deployments".
+
 ## Historical: the July 2026 Sepolia deployment (backed model)
 
 The transactions below are the record of the first Sepolia deployment (2026-07-22),
@@ -1439,6 +1638,8 @@ script/
   Deploy.s.sol           (phase 1: deploy + propose the wiring; phase 2 via --sig "executeWiring()")
   Demo.s.sol             (three flows as real transactions, six distinct role wallets)
   LocalSimulation.s.sol  (both deploy phases + the demo in one dry run, local Anvil only)
+  RedeploySettlement.s.sol (replaces NiaraSettlement and P2PEscrow, retires the old pair; two timelocked phases)
+  RedeploySettlementRehearsal.s.sol (both redeploy phases in one dry run; never broadcast)
   hyperevm/
     HyperCoreL1Action.sol (HyperCore L1-action hashing: msgpack, connectionId, EIP-712 digest)
     BigBlocks.s.sol      (prepares the big-blocks switch for signing; sends nothing)
@@ -1462,6 +1663,8 @@ test/
   script/LocalSimulation.t.sol   (the rehearsal's Anvil-only guard; the scripts' environment readers)
   script/GasPreflight.t.sol      (the gas preflight and the deploy phases' gas needs)
   script/HyperCoreL1Action.t.sol (HyperCore hashing against the official SDK's signature vectors)
+  script/RedeploySettlementScript.t.sol (both redeploy phases in-process: order, idempotency, the retired pair)
+  fork/RedeploySettlementBaseSepolia.t.sol (both redeploy phases on a Base Sepolia fork; skipped otherwise)
   P2PEscrow.t.sol                (every path of the escrow, hostile tokens, log order)
   P2PEscrowInvariant.t.sol + invariant/EscrowHandler.sol
                                  (stateful fuzzing of the escrow: Solana invariants 6 and 7)

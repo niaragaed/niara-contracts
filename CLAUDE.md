@@ -195,6 +195,15 @@ that is expected. Do not reintroduce a hardcoded default in the contract.
     mock BRL <-> mock USDT currency deal) with six distinct role wallets, tested in-process
     by `test/script/DemoScript.t.sol`. `LocalSimulation.s.sol` chains both deploy phases
     and the demo in one dry run; it only runs against Anvil and is never broadcast.
+  - `RedeploySettlement.s.sol` replaces a live NiaraSettlement and its P2PEscrow (same
+    registry, distributor and fee token) in two timelocked phases and retires the old pair:
+    its trading roles are revoked before the new pair's are granted, and the deployer's admin
+    role on the old NiaraSettlement goes last. Every entry point takes the chain id and
+    reverts `WrongChain` on any other. Tested in-process by
+    `test/script/RedeploySettlementScript.t.sol` and on a Base Sepolia fork by
+    `test/fork/RedeploySettlementBaseSepolia.t.sol` (skipped without `--fork-url`).
+    `RedeploySettlementRehearsal.s.sol` runs both phases in one dry run and is never
+    broadcast.
 
 ## No AI attribution (hard rule)
 
@@ -283,6 +292,11 @@ no overriding).
   gas; a contract split is a pre-mainnet design item). Every step on every chain needs an
   explicit request and the user's confirmation: the user runs `--broadcast` themselves;
   never trigger it on your own, not even against a local node unless asked.
+- **NiaraSettlement redeploy (settlement deadline):** the deployed NiaraSettlement on Base
+  Sepolia, Robinhood and Tempo predates the deadline (`settle` has no `deadline`). The Base
+  Sepolia redeploy is planned and simulated (2026-12-18), not broadcast; Robinhood and Tempo
+  stay on the old pair until each gets an explicit request. README, "Redeploying
+  NiaraSettlement".
 - The July 2026 Sepolia deployment (2026-07-22) documented in the README ("Historical")
   is the earlier backed model (`AssetToken` + `BackingGateway`), made with the previous
   versions of the scripts. It is not the v1 exchange and predates the `ListingRegistry`.
