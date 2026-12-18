@@ -413,9 +413,12 @@ typed-data file hashes to the same digest. The SDK has no vector for `evmUserMod
 vectors cover every piece of it (string keys and values, a boolean, the nonce, the vault flag,
 the EIP-712 digest).
 
-HyperCore only accepts actions from an address it knows, so the deployer may first need a
-HyperCore balance (HYPE moved from HyperEVM to HyperCore through the HYPE system address
-`0x2222222222222222222222222222222222222222`). In PowerShell, from the repository root:
+HyperCore only accepts actions from a HyperCore user. On 2026-12-18 the deployer is not
+one (`userRole` returns `"missing"`), although 0.0001 HYPE shows under `evmEscrows`,
+probably sent through the HYPE system address `0x2222222222222222222222222222222222222222`. The
+documented way is for the deployer to receive a Core asset such as USDC: see "HyperEVM
+testnet: full deployment plan". With forge 1.11.0, phase 1 on 998 also needs
+`--disable-block-gas-limit`. In PowerShell, from the repository root:
 
 ```powershell
 # 1. Prepare (no network, no key). Submit the same day: the nonce is the current time.
@@ -1587,6 +1590,144 @@ forge verify-contract <new P2PEscrow> src/P2PEscrow.sol:P2PEscrow --chain 84532 
 - **This README:** once broadcast, the new addresses, transactions and their build
   provenance go under "v1 deployments".
 
+## HyperEVM testnet: full deployment plan (simulated, nothing broadcast)
+
+HyperEVM testnet (998) has no Niara deployment. This is the plan for the v1 stack: deploy
+phase 1, phase 2, the mock currencies and the demo instruments the engine needs, with the
+deadline version of NiaraSettlement. The figures below are a simulation; nothing has been
+broadcast. Every step needs an explicit request, and the user runs `--broadcast`.
+
+### What must be true before any broadcast
+
+1. **The deployer is a HyperCore user.** On 2026-12-18 it is not: the info API's
+   `userRole` returns `"missing"`, and `spotClearinghouseState` shows no balance. The only HyperCore trace
+   is 0.0001 HYPE under `evmEscrows`, a field the docs do not describe; it is probably HYPE
+   the deployer sent to the HYPE system address (`0x2222…2222`). Hyperliquid's dual-block page: "Like any
+   action, this requires an existing Core user to send." and "Like any EOA, the deployer
+   address can be converted to a Core user by receiving a Core asset such as USDC." So the
+   deployer receives a Core asset on HyperCore testnet (for example USDC sent from a Core
+   account). Then check, in PowerShell:
+
+   ```powershell
+   Invoke-RestMethod -Method Post -Uri https://api.hyperliquid-testnet.xyz/info -ContentType 'application/json' -Body '{"type":"userRole","user":"0x7667C862d1586D3D15298d38a7a8FBD7afC214c3"}'   # role must be "user"
+   ```
+
+2. **Big blocks are on for the deployer.** The dual-block page: "Fast block duration is set
+   to 1 seconds with a 3M gas limit." and "Slow block duration is set to 1 minute with a 30M
+   gas limit." Phase 1 has two transactions above 3M: ListingRegistry (limit 5,266,314) and
+   P2PEscrow (3,643,390).
+
+   "Developers can deploy larger contracts as follows: Submit action `{"type":
+   "evmUserModify", "usingBigBlocks": true}` to direct HyperEVM transactions to big blocks
+   instead of small blocks." Turn it on with steps 1 to 4 of "HyperEVM big blocks" in
+   "Network quirks" (`script/hyperevm/BigBlocks.s.sol`, a signature from the deployer's
+   keystore, the request to the exchange endpoint). Then check that
+   `cast rpc eth_usingBigBlocks 0x7667C862d1586D3D15298d38a7a8FBD7afC214c3 --rpc-url hyperevm_testnet`
+   prints `true`. On 2026-12-18 it prints `false`.
+
+   "Note that this user state flag is set on the HyperCore user level, and must be unset
+   again to target small blocks." So after phase 1, run
+   `forge script script/hyperevm/BigBlocks.s.sol --sig "runDisable()"` and the same steps.
+   Phase 2 and the demo fit small blocks.
+3. **With forge 1.11.0, add `--disable-block-gas-limit` to phase 1** (the dry run and the
+   broadcast). Without it the run fails inside forge before anything is sent: the fork's
+   latest block is a small block, and forge 1.11.0 runs the ListingRegistry creation with
+   exactly 3,000,000 gas, which runs out. `--block-gas-limit 30000000` does not change that.
+
+   Forge 1.7.1 (Windows) does not need the flag. Both versions produce the same 11
+   transactions with the same gas limits. Neither re-estimates on chain 998, so forge signs
+   the limits below.
+4. **The listing authority holds HYPE before phase 2.** It signs the two currency listings
+   and holds 0 today: it needs at least 0.0000572 HYPE. The demo's top-up comes later (step 4
+   below), so it cannot cover phase 2.
+
+### Simulation (2026-12-18)
+
+The phase 1 dry run with forge 1.11.0 (`--disable-block-gas-limit`) and with forge 1.7.1,
+plus the fork test `test/fork/HyperEVMDeployPlan.t.sol` (below):
+
+| | |
+|---|---|
+| `cast chain-id` | 998 |
+| Deployer nonce, balance | 1, 0.0081978 HYPE |
+| Latest block gas limit | 3,000,000 (small block); `eth_bigBlockGasPrice` 0.1 gwei, as the base fee |
+| Timelock delay | 3600 s (`TIMELOCK_DELAY`) on all four contracts |
+| `--gas-estimate-multiplier` | 130 (forge's default; the preflight's default for 998) |
+| Phase 1 | 11 transactions, nonces 1 to 11; gas limits 15,749,600; at most 0.00315 HYPE at 0.2 gwei |
+| Gas preflight, phase 1 | ok: needs 0.00338 HYPE |
+
+**Predicted addresses (PLANNED, valid only while the deployer's nonce is 1).** Phase 1
+prints the real ones.
+
+| Nonce | Contract | Address | Gas limit |
+|---|---|---|---|
+| 1 | Mock USDT (test token, no value) | `0x262422490d3829556aFFAC970B9B2B7D093d500B` | 861,697 |
+| 2 | Mock BRL (test token, no value) | `0x883081A2f4D1860aa92f03Cb3FE0f0aDcEc0C58f` | 861,666 |
+| 3 | ListingRegistry | `0x4b10fF1a44Aca4118F75b1f326cC2EE46b73ADD4` | 5,266,314 (big block) |
+| (3) | AssetTokenFactory, created by the registry | `0x2C95957803a24c7aa177a323Ce605bC27eb3834b` | |
+| 4 | CashbackDistributor | `0x14C6F9DeD6C97F67149B4305c57331F9d3820B6F` | 2,346,843 |
+| 5 | NiaraSettlement (with the deadline) | `0xd4b7c1b5DE8AccAf78efFF467e5a33e82B6cE361` | 2,390,745 |
+| 6 | P2PEscrow | `0xEDdFc43FE0aB66af60935467dBD8fA4b232663EA` | 3,643,390 (big block) |
+| 7 to 11 | the five proposals: `SETTLEMENT_ROLE`, `ESCROW_ROLE`, `LISTING_REGISTRY_ROLE`, `SETTLEMENT_OPERATOR_ROLE`, `proposeSetSettlement` | | 73,478 to 77,819 |
+
+**Warning: these addresses mean different contracts on the other chains.** On Base Sepolia,
+Robinhood and Tempo the deployer started at nonce 0. On HyperEVM nonce 0 is already spent,
+probably by that HYPE transfer to HyperCore. This is unverified: the public RPC keeps no
+history and the chain has no working explorer. So every address shifts by one:
+- `0x2624…500B` is mock BRL elsewhere, and mock USDT here;
+- `0x14C6…0B6F` is the old NiaraSettlement elsewhere, and the CashbackDistributor here;
+- `0xd4b7…E361` is the old P2PEscrow elsewhere, and NiaraSettlement here.
+
+Every configuration (the engine's `config/evm-testnets.json`, `public.chains`, `.env`)
+takes HyperEVM's addresses from its own phase 1 output. Never copy them from another chain.
+The alternative is a fresh deployer at nonce 0 for 998, which would make a different
+wallet admin there. That is a decision for the user before phase 1.
+
+**Funding, from the fork test's preflight figures** (maximum costs at forge's max fee of
+0.2 gwei, twice today's base fee):
+
+| Phase | Deployer | Listing authority | Others |
+|---|---|---|---|
+| Phase 1 | 0.00338 HYPE | | |
+| Phase 2 | 0.0000975 | 0.0000572 (holds 0: **missing**) | |
+| Demo `run()` (top-up and three flows) | 0.004914 (0.004875 of it is the five top-ups of 0.000975) | covered by the top-up | operator, issuer, investors: covered by the top-up |
+
+- If every phase cost its maximum, the deployer would need 0.0083915 HYPE: 0.000194 more
+  than it holds, or 0.000255 more if it also funds the listing authority.
+- Spent at today's base fee, phase 1 costs about 0.0012 HYPE (12.06M gas, "Network
+  quirks"). The whole plan then leaves the deployer about 0.0019 HYPE.
+- Each phase's preflight checks the real balance before it sends anything.
+
+**Fork test** (`forge test --match-path test/fork/HyperEVMDeployPlan.t.sol --fork-url
+hyperevm_testnet --disable-block-gas-limit -vv`, block 72591857, both tests pass). With the
+real role wallets and the deployer at its real nonce:
+- phase 1 puts every contract at the address above;
+- after the timelock, phase 2 passes `verifyWiring`;
+- the three demo flows then run and check themselves:
+  - tEQTY is listed as Equity, issued, settled through NiaraSettlement (fee 50 mock USDT)
+    and its cashback withdrawn;
+  - tBOND is listed as FixedIncome and dealt through P2PEscrow;
+  - a mock BRL for mock USDT deal executes.
+
+The test is skipped unless the fork is 998. Without the flag it fails under forge 1.11.0,
+for the reason in point 3.
+
+### What the engine needs on 998
+
+All values are predicted. The demo instruments come from the factory at its nonces 1 and 2,
+so they hold only if the demo is the first to create instruments there.
+
+| Item | Value |
+|---|---|
+| Mock USDT (quote asset, fee token) | `0x262422490d3829556aFFAC970B9B2B7D093d500B` |
+| Mock BRL (currency, P2P only) | `0x883081A2f4D1860aa92f03Cb3FE0f0aDcEc0C58f` |
+| tEQTY, Niara Demo Equity (TEST), Equity, order book, 18 decimals | `0xdD9784a2c9118c90eC43F1d908E922a454B20C51` |
+| tBOND, Niara Demo Bond 2030 (TEST), FixedIncome, P2P only | `0x9bC96eA2FC8C255E37B04aC45EE1DFCD9901D938` |
+| `public.chains` row `hyperevm-testnet` | `settlement_program` = `0xd4b7c1b5DE8AccAf78efFF467e5a33e82B6cE361`, `quote_asset` = `0x262422490d3829556aFFAC970B9B2B7D093d500B` |
+| `config/evm-testnets.json`, `hyperevm-testnet` | `contracts`: listingRegistry `0x4b10…ADD4`, settlement `0xd4b7…E361`, cashbackDistributor `0x14C6…0B6F`; `quoteAsset` `0x2624…500B`; operator `0x59ff…78f3`; `fromBlock` = phase 1's first block; `lotSizes` keyed by the addresses above |
+
+The engine's settle used 204,428 gas on Base Sepolia, so the operator stays on small blocks.
+
 ## Historical: the July 2026 Sepolia deployment (backed model)
 
 The transactions below are the record of the first Sepolia deployment (2026-07-22),
@@ -1812,6 +1953,7 @@ test/
   fork/RedeploySettlementBaseSepolia.t.sol (that rehearsal on a Base Sepolia fork; skipped otherwise)
   fork/RedeploySettlementRobinhood.t.sol   (the same on a Robinhood Chain testnet fork)
   fork/RedeploySettlementTempo.t.sol       (the same on a Tempo testnet fork)
+  fork/HyperEVMDeployPlan.t.sol            (deploy phases 1 and 2 and the demo on a HyperEVM testnet fork)
   P2PEscrow.t.sol                (every path of the escrow, hostile tokens, log order)
   P2PEscrowInvariant.t.sol + invariant/EscrowHandler.sol
                                  (stateful fuzzing of the escrow: Solana invariants 6 and 7)

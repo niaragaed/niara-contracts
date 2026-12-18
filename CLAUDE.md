@@ -290,7 +290,11 @@ no overriding).
   2026-11-16, phase 2 and the demo 2026-11-20, all verified); on Tempo every demo call carries an
   explicit gas limit (`TEMPO_GAS_*` in `Demo.s.sol`, 1.5x the node's measured minimum) and the
   demo runs with `--skip-simulation` so forge keeps them (README, "Tempo fees"). HyperEVM has no
-  v1 deployment. Addresses, transactions and checks are in the README, "v1 deployments".
+  v1 deployment; its plan is simulated (2026-12-18, `test/fork/HyperEVMDeployPlan.t.sol`).
+  Before any broadcast there, the deployer must be a HyperCore user (it is not yet) with big
+  blocks on. Its nonce is 1, so every address there means a different contract than on the
+  other chains (README, "HyperEVM testnet: full deployment plan"). Addresses, transactions and
+  checks are in the README, "v1 deployments".
   Chains go one at a time (Base Sepolia, Robinhood, HyperEVM, Tempo), each only after the
   previous one's phase 1, phase 2 and demo are verified. Ethereum Sepolia is deferred from
   v1 (its per-transaction gas cap is below ListingRegistry's and P2PEscrow's deployment
