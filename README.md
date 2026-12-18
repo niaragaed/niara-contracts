@@ -331,8 +331,8 @@ FOUNDRY_INVARIANT_RUNS=16 forge coverage --report lcov
 `foundry.toml`, to keep the coverage run short. It writes `lcov.info` (git-ignored).
 Figures below are for `src/` only (the report also lists `script/`), summed from
 `lcov.info` on 2026-12-18. The run used forge 1.11.0 with no test excluded: 735 passed,
-none failed, 4 skipped. The skips are the Base Sepolia fork tests, which need
-`--fork-url`, and `test_Phase1_UsesLessGasThanItsBudget`. That test skips itself under
+none failed, 4 skipped. The skips are the fork tests, which need `--fork-url`
+(three at the time), and `test_Phase1_UsesLessGasThanItsBudget`. That test skips itself under
 coverage: coverage builds without the optimizer, and its gas budget is for the optimized
 build that is deployed.
 
@@ -1309,19 +1309,19 @@ immutable, a new P2PEscrow. `script/RedeploySettlement.s.sol` deploys both on th
 ListingRegistry, CashbackDistributor and fee token, and retires the old pair. Two settlement
 contracts are never live at once.
 
-**Status (2026-12-18): Base Sepolia is planned and simulated; nothing has been broadcast.**
-Robinhood Chain testnet and Tempo testnet stay on the old pair for now. Each needs its own
-explicit request (on Tempo, read "Tempo fees" first). Until they move, the current
-`script/Demo.s.sol` cannot run its equity flow there: it calls the new `settle`, which the
-old contract does not have.
+**Status (2026-12-18): Base Sepolia, Robinhood Chain testnet and Tempo testnet are planned
+and simulated; nothing has been broadcast.** Each chain still needs its own explicit request
+(on Tempo, read "Tempo fees" first). Until a chain moves, the current `script/Demo.s.sol`
+cannot run its equity flow there: it calls the new `settle`, which the old contract does not
+have.
 
 ### Where NiaraSettlement is deployed, and what points at it
 
 | Chain | NiaraSettlement | P2PEscrow | `settle` takes a deadline |
 |---|---|---|---|
 | Base Sepolia (84532) | `0x14C6F9DeD6C97F67149B4305c57331F9d3820B6F` | `0xd4b7c1b5DE8AccAf78efFF467e5a33e82B6cE361` | no: redeploy planned below |
-| Robinhood Chain testnet (46630) | the same address | the same address | no |
-| Tempo testnet (42431) | the same address | the same address | no |
+| Robinhood Chain testnet (46630) | the same address | the same address | no: redeploy planned below |
+| Tempo testnet (42431) | the same address | the same address | no: redeploy planned below |
 | HyperEVM testnet (998) | none | none | |
 | Ethereum Sepolia (July 2026) | `0xd7DE…D178`, backed model, not v1 | none | not touched |
 
@@ -1380,7 +1380,9 @@ What stays with the old pair:
   mock BRL, tEQTY and tBOND.
 
 The 18 transactions of the rehearsal against Base Sepolia (2026-12-18), all from the
-deployer, chain id 84532:
+deployer, chain id 84532. The rehearsals against Robinhood Chain testnet and Tempo testnet
+send the same 18 calls in the same order, at nonces 22 to 39 on Robinhood and 16 to 33 on
+Tempo:
 
 | # | Nonce | Contract | Call |
 |---|---|---|---|
@@ -1425,6 +1427,69 @@ deployer, chain id 84532:
 - **Predicted addresses**, valid only while the deployer's nonce is still 22:
   NiaraSettlement `0xfDEF67ED2B3b0B30e16dB4834a7Ff74eB0C5c8dE`, P2PEscrow
   `0x003134CA646a56885D903bccf60036D7278d51d7`. Phase 1 prints the real ones.
+
+**Robinhood Chain testnet and Tempo testnet (2026-12-18).** These ran with forge 1.11.0, and
+with Windows forge 1.7.1 where noted:
+- the phase 1 dry run (`--sig "run(uint256)" <chain id>`, no `--broadcast`);
+- the two-phase rehearsal;
+- a replay of all 18 calls on each chain's own node with `eth_simulateV1`, phase 1 in one
+  block and phase 2 in a block one timelock later;
+- the fork tests.
+
+Balances and nonces are as read that day.
+
+| | Robinhood Chain testnet | Tempo testnet |
+|---|---|---|
+| `cast chain-id` | 46630 | 42431 |
+| Deployer nonce, balance | 22, 0.00537 test ETH | 16, 999,999.96 pathUSD |
+| Timelock delay (all four contracts) | 3600 s | 3600 s |
+| `--gas-estimate-multiplier` | 200 | 200 with forge 1.11.0, 700 with forge 1.7.1 |
+| Phase 1 gas limits (10 transactions) | 10,126,526 (forge 1.11.0), 10,204,380 (forge 1.7.1) | 52,084,682 (forge 1.11.0, x200), 45,142,307 (forge 1.7.1, x700) |
+| At most, at the current max fee | 0.000203 test ETH (0.02 gwei) | 0.067 pathUSD (1.28e9 attodollars per gas) |
+| Phase 1 gas used on the node | 5,068,844 (NiaraSettlement 1,839,035, P2PEscrow 2,802,608) | 25,618,868 (NiaraSettlement 9,608,035, P2PEscrow 13,971,008) |
+| Phase 2 gas used on the node | 30,937 to 53,397 per execute | 43,671 to 48,319 per execute |
+| Gas preflight, phase 1 | ok: needs 0.00024 test ETH | ok: needs 0.015 pathUSD |
+| Rehearsal | 18 calls, nonces 22 to 39; `verifyMigration` passes | 18 calls, nonces 16 to 33; `verifyMigration` passes |
+| Fork test | `RedeploySettlementRobinhood.t.sol`: 3 of 3 pass | `RedeploySettlementTempo.t.sol`: 3 of 3 pass |
+| New NiaraSettlement (predicted) | `0xfDEF67ED2B3b0B30e16dB4834a7Ff74eB0C5c8dE` | `0x1cdc41ce1b19cB2dabD07d1e413AC5736782c33F` |
+| New P2PEscrow (predicted) | `0x003134CA646a56885D903bccf60036D7278d51d7` | `0x3F1C65FDd5e5Ac347C097A1464B9e29F7bf91ad5` |
+
+- **Robinhood shares Base Sepolia's predicted addresses**, because the deployer is at nonce
+  22 on both chains. Both chains' predictions hold only while that nonce is unchanged.
+- **Nothing is missing.** The deployer can pay on both chains, and the listing authority
+  and operator sign nothing in the redeploy.
+- **Robinhood, the low limit of transaction 5.** Forge 1.11.0 knows chain 46630 as an
+  Arbitrum chain, so its dry run asks the node for every gas limit. Forge 1.7.1 does not
+  know the chain and uses its own estimate. In 1.11.0's dry run, transaction 5
+  (`proposeGrantRole` on the new NiaraSettlement) gets only 47,394. The node priced a call to
+  a contract that does not exist yet as a plain transfer (23,697 x 200%), and replayed with
+  that limit, the call runs out of gas.
+
+  It is a dry-run artifact. For such chains forge 1.11.0's broadcast code
+  (`crates/script/src/broadcast.rs`) sends one transaction at a time, waits for each
+  receipt, and re-estimates the next with the node just before sending. By then the
+  contract exists.
+
+  Forge 1.7.1 signs its own estimates x 200: 113,164 for transaction 5, and all 18 calls
+  succeed on the node with its limits.
+- **Tempo, phase 1 multiplier.** Forge 1.11.0 simulates Tempo with Tempo's own gas schedule
+  (each new storage slot costs about 230k more), so 200 is enough. Its 700 would push both
+  creations to its 30,000,000 cap, the whole block's general limit. Forge 1.7.1 prices
+  Ethereum gas and needs 700, as in the phase 1 of 2026-11-16.
+
+  Never pass `--tempo.nonce-key`: it moves a forge 1.11.0 broadcast to a lane nonce, while
+  the addresses above come from the protocol nonce.
+- **Tempo, phase 2 limits.** Granting a role creates a storage slot. On Tempo an
+  `executeGrantRole` needs 296,270 gas while it runs (measured on a fork with forge 1.11.0),
+  but its receipt shows about 48k after the end-of-transaction refund. In the node replay the
+  three `executeGrantRole` calls run out of gas at a 150,000 limit and succeed at 300,000.
+
+  Forge 1.7.1 asks the node for every Tempo transaction just before sending it. On
+  2026-11-20 that gave the same calls limits of 591k, which used 48k.
+
+  For the phase 2 dry run on Tempo, use multiplier 200 and check that each
+  `executeGrantRole` has a limit of at least 300,000. If any is lower, do not broadcast with
+  that forge; use forge 1.7.1.
 
 ### Steps (run by hand, one at a time)
 
@@ -1479,9 +1544,19 @@ forge verify-contract <new P2PEscrow> src/P2PEscrow.sol:P2PEscrow --chain 84532 
     NiaraSettlement;
   - P2P: each party approves its leg (tBOND, mock USDT or mock BRL) to the new P2PEscrow.
 
-  The engine's base-sepolia wallets are investor B (`0xEda1…9E06`, seller, tEQTY) and
-  investor A (`0x20fF…AE85`, buyer, mock USDT). On 2026-12-18 none of the six demo wallets
-  had any allowance left to the old pair on those four tokens, so there is nothing to revoke.
+  The engine's wallets are investor B (`0xEda1…9E06`, seller, tEQTY) and investor A
+  (`0x20fF…AE85`, buyer, mock USDT). On 2026-12-18 none of the six role wallets had any
+  allowance left to the old pair on those four tokens on Base Sepolia, Robinhood Chain
+  testnet or Tempo testnet, so there is nothing to revoke.
+
+  To renew on each chain, every approval goes to that chain's new address:
+  - investor B approves tEQTY to the new NiaraSettlement, and investor A approves mock USDT
+    to it;
+  - the P2P parties approve their leg (tBOND, mock USDT or mock BRL) to the new P2PEscrow.
+
+  The balances there allow the engine's test trades: investor A holds 5,970 mock USDT, 100
+  tEQTY and 450 tBOND; investor B holds 9,950 mock USDT, 5,500 mock BRL, 900 tEQTY and 50
+  tBOND, on both Robinhood and Tempo.
 - **Engine:**
   - the new NiaraSettlement address;
   - the vendored ABI rebuilt from this commit: `settle` gains `uint64 deadline` and its
@@ -1493,11 +1568,22 @@ forge verify-contract <new P2PEscrow> src/P2PEscrow.sol:P2PEscrow --chain 84532 
   - `Settled` is unchanged (topic0 `0x78158ae8…8fae4d`);
   - settlement logs start at the new contract's deployment block. The registry did not
     move, so the listing sync's `fromBlock` stays as it is.
-- **Database:** once phase 2 is verified, `public.chains.settlement_program` for
-  `base-sepolia` becomes the new NiaraSettlement. The engine's listing sync writes it from
-  `config/evm-testnets.json`, or directly:
-  `update public.chains set settlement_program = '<new NiaraSettlement>' where id = 'base-sepolia';`
-  `quote_asset` (mock USDT) does not change.
+- **Database:** once a chain's phase 2 is verified, its `public.chains.settlement_program`
+  becomes the new NiaraSettlement. The engine's listing sync writes it from
+  `config/evm-testnets.json` (`contracts.settlement` of that chain), or directly. Each
+  chain's `quote_asset` stays mock USDT, `0x4ED579b02B53d050624c0F04Fb1F4D9b1d347457`.
+
+  | Row `id` | `settlement_program` (predicted; use the address phase 1 prints) | `quote_asset` |
+  |---|---|---|
+  | `base-sepolia` | `0xfDEF67ED2B3b0B30e16dB4834a7Ff74eB0C5c8dE` | unchanged |
+  | `robinhood-testnet` | `0xfDEF67ED2B3b0B30e16dB4834a7Ff74eB0C5c8dE` | unchanged |
+  | `tempo-testnet` | `0x1cdc41ce1b19cB2dabD07d1e413AC5736782c33F` | unchanged |
+
+  For example: `update public.chains set settlement_program = '<new NiaraSettlement>' where id = 'robinhood-testnet';`
+
+  In `config/evm-testnets.json` the engine moves the chain's `contracts.settlement` to the
+  new address. Settlement logs start at the new contract's creation block, while the listing
+  registry's `fromBlock` stays.
 - **This README:** once broadcast, the new addresses, transactions and their build
   provenance go under "v1 deployments".
 
@@ -1722,7 +1808,10 @@ test/
   script/GasPreflight.t.sol      (the gas preflight and the deploy phases' gas needs)
   script/HyperCoreL1Action.t.sol (HyperCore hashing against the official SDK's signature vectors)
   script/RedeploySettlementScript.t.sol (both redeploy phases in-process: order, idempotency, the retired pair)
-  fork/RedeploySettlementBaseSepolia.t.sol (both redeploy phases on a Base Sepolia fork; skipped otherwise)
+  fork/RedeploySettlementForkBase.sol      (both redeploy phases on a fork of a v1 chain; abstract)
+  fork/RedeploySettlementBaseSepolia.t.sol (that rehearsal on a Base Sepolia fork; skipped otherwise)
+  fork/RedeploySettlementRobinhood.t.sol   (the same on a Robinhood Chain testnet fork)
+  fork/RedeploySettlementTempo.t.sol       (the same on a Tempo testnet fork)
   P2PEscrow.t.sol                (every path of the escrow, hostile tokens, log order)
   P2PEscrowInvariant.t.sol + invariant/EscrowHandler.sol
                                  (stateful fuzzing of the escrow: Solana invariants 6 and 7)
