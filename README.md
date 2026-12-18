@@ -1295,8 +1295,10 @@ timelock.
 order:
 1. The old pair's three trading roles are revoked, the operator's first.
 2. The new pair's three roles are granted and the registry link moves.
-3. The new wiring is checked.
+3. The new wiring is checked. This happens in forge's local run, before anything is sent:
+   if the check fails, nothing is broadcast.
 4. Last and irreversibly, the deployer gives up its admin role on the old NiaraSettlement.
+   It is the last transaction, so with `--slow` (below) it is never sent after a failed one.
 
 Nobody can then ever grant a role on the old contract again. A second run skips what is
 done.

@@ -368,7 +368,10 @@ contract RedeploySettlement is NiaraScriptBase {
         vm.stopBroadcast();
 
         // 3. Never give up the old admin before the new pair is fully wired: until then a
-        // failed step can still be fixed on the old contract.
+        // failed step can still be fixed on the old contract. This check is a read in forge's
+        // local run: if it fails the script reverts and forge broadcasts nothing at all. On-chain
+        // the admin is protected by its revoke being the last transaction, broadcast with --slow,
+        // which stops at the first one that fails.
         _verifyNewWiring(cfg, m);
 
         // 4. Last, and irreversible: nobody can ever grant a role on the old NiaraSettlement
